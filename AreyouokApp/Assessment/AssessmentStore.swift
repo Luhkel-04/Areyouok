@@ -1,0 +1,452 @@
+import Foundation
+import Observation
+import UIKit
+import AreyouokCore
+
+@MainActor
+@Observable
+final class AssessmentStore {
+    enum HealthStatus {
+        case needsPermission, unavailable, reading, ready, protectedData, failed
+    }
+
+    enum AdviceStatus {
+        case local(String?), loading, remote
+    }
+
+    private(set) var snapshot: VitalitySnapshot
+    private(set) var baseline: PersonalBaseline
+    private(set) var sleep: SleepEpisode?
+    private(set) var healthStatus: HealthStatus = .needsPermission
+    private(set) var lastReadAt: Date?
+    private(set) var adviceStatus: AdviceStatus = .local(nil)
+    private(set) var settings: AdvisorSettings
+    private(set) var mockProfile: MockProfile?
+    private(set) var backgroundDelivery: Bool?
+    private(set) var failedMetrics: Set<Metric> = []
+    private(set) var historyIssue = false
+    private(set) var isRequestingHealthAccess = false
+    private(set) var isSelfChecking = false
+    private var cloudAdvice: VitalityAdvice?
+    private var history = AssessmentHistory()
+    private var mockHistory = AssessmentHistory()
+
+    @ObservationIgnored private let health = HealthKitDataSource()
+    @ObservationIgnored private let historyFile = AssessmentHistoryStore()
+    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private var historyLoaded = false
+    @ObservationIgnored private var historyNeedsSave = false
+    @ObservationIgnored private var data = HealthData()
+    @ObservationIgnored private var baselineDay: Date?
+    @ObservationIgnored private var healthTask: Task<Bool, Never>?
+    @ObservationIgnored private var healthTaskID = UUID()
+    @ObservationIgnored private var adviceTask: Task<Void, Never>?
+    @ObservationIgnored private var adviceID = UUID()
+    @ObservationIgnored private var advisedSnapshot: VitalitySnapshot?
+    @ObservationIgnored private var selfCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var selfCheckID = UUID()
+    @ObservationIgnored private var observationTask: Task<Void, Never>?
+
+    init() {
+        let now = Date()
+        let calendar = Calendar.current
+        let baseline = PersonalBaselineEngine().build(history: [], at: now, calendar: calendar)
+        self.baseline = baseline
+        snapshot = LocalVitalityEngine.assess(AssessmentInput(), baseline: baseline, at: now, calendar: calendar)
+        settings = UserDefaults.standard.data(forKey: "advisorSettings")
+            .flatMap { try? JSONDecoder().decode(AdvisorSettings.self, from: $0) } ?? AdvisorSettings()
+        mockProfile = UserDefaults.standard.string(forKey: "mockProfile").flatMap(MockProfile.init(rawValue:))
+    }
+
+    var advice: VitalityAdvice {
+        SafetyGuardrail.alert(for: snapshot.feeling) ?? cloudAdvice ?? LocalAdvisor.advice(for: snapshot)
+    }
+
+    var canRefreshInBackground: Bool {
+        mockProfile == nil && health.isAvailable && defaults.bool(forKey: "didRequestHealthAccess")
+    }
+
+    var daily: [DailyAssessment] { mockProfile == nil ? history.daily : mockHistory.daily }
+    var selfChecks: [SelfCheckRecord] {
+        (mockProfile == nil ? history.checks : mockHistory.checks).sorted { $0.date > $1.date }
+    }
+
+    func matchingSample(for evidence: MetricEvidence) -> MetricSample? {
+        guard let date = evidence.sampledAt else { return nil }
+        let assessedAt = snapshot.assessedAt
+        let calendar = Calendar.current
+        return data.samples.lazy.filter {
+            guard $0.metric == evidence.metric, $0.sampledAt == date,
+                  Freshness.classify($0, at: assessedAt, calendar: calendar) != .missing else { return false }
+            if evidence.metric == .heartRate || evidence.metric == .hrvSDNN {
+                return ($0.period == .night) == (evidence.dimension == .nightVitals)
+            }
+            return true
+        }.max {
+            if $0.period != $1.period { return $0.period == .daytime }
+            return $0.value < $1.value
+        }
+    }
+
+    func updateFreshness() {
+        guard lastReadAt != nil else { return }
+        // Mock profiles describe an instant so a fixture remains reproducible while inspecting it.
+        guard mockProfile == nil else { return }
+        updateAssessment(context: snapshot.context, feeling: snapshot.feeling)
+    }
+
+    func refreshForeground() async {
+        let read = await refreshLocal()
+        guard read, !Task.isCancelled, !isSelfChecking, adviceTask == nil,
+              UIApplication.shared.applicationState == .active else { return }
+        requestAdvice(explicit: false)
+    }
+
+    func refreshInBackground() async -> Bool {
+        guard canRefreshInBackground else { return true }
+        return await refreshLocal()
+    }
+
+    func startObservingIfNeeded() {
+        guard canRefreshInBackground else { return }
+        // Register synchronously at launch so a HealthKit background wake has observers ready.
+        health.installObservers { [weak self] in
+            guard let self, canRefreshInBackground else { return }
+            await refreshAfterObservation()
+        }
+        guard observationTask == nil, backgroundDelivery == nil else { return }
+        observationTask = Task { [weak self] in
+            guard let self else { return }
+            backgroundDelivery = await health.enableBackgroundDelivery()
+            observationTask = nil
+        }
+    }
+
+    func requestHealthAccess() async {
+        guard mockProfile == nil, !isRequestingHealthAccess else { return }
+        guard health.isAvailable else { healthStatus = .unavailable; return }
+        isRequestingHealthAccess = true
+        defer { isRequestingHealthAccess = false }
+        do {
+            try await health.requestAccess()
+            defaults.set(true, forKey: "didRequestHealthAccess")
+            backgroundDelivery = nil
+            startObservingIfNeeded()
+            await refreshForeground()
+        } catch {
+            if mockProfile == nil { healthStatus = .failed }
+        }
+    }
+
+    func setMockProfile(_ profile: MockProfile?) async {
+        guard mockProfile != profile else { return }
+        healthTask?.cancel()
+        healthTask = nil
+        healthTaskID = UUID()
+        cancelSelfCheck()
+        cancelAdvice()
+        mockProfile = profile
+        defaults.set(profile?.rawValue, forKey: "mockProfile")
+        mockHistory = AssessmentHistory()
+        data = HealthData()
+        baselineDay = nil
+        sleep = nil
+        failedMetrics = []
+        lastReadAt = nil
+        updateAssessment(context: snapshot.context, feeling: snapshot.feeling)
+        if profile == nil { startObservingIfNeeded() }
+        await refreshForeground()
+    }
+
+    func reportUnwell() {
+        cancelSelfCheck()
+        cancelAdvice()
+        updateAssessment(context: snapshot.context, feeling: .unwell)
+    }
+
+    func runSelfCheck(context: ActivityContext, feeling: Feeling) {
+        cancelSelfCheck()
+        cancelAdvice()
+        updateAssessment(context: context, feeling: feeling)
+        if feeling == .unwell {
+            recordSelfCheck()
+            return
+        }
+
+        isSelfChecking = true
+        let id = selfCheckID
+        selfCheckTask = Task { [weak self] in
+            guard let self else { return }
+            let read = await refreshLocal()
+            guard id == selfCheckID, !Task.isCancelled else { return }
+            isSelfChecking = false
+            selfCheckTask = nil
+            recordSelfCheck()
+            if read { requestAdvice(explicit: true) }
+        }
+    }
+
+    func saveAdvisorSettings(baseURL: String, model: String, key: String, allow: Bool) throws {
+        let baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = try AdvisorSettings.endpoint(for: baseURL)
+        guard !model.isEmpty else { throw AdvisorSettingsError.emptyModel }
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty { try AdvisorKeychain.save(key, for: endpoint) }
+        let updated = AdvisorSettings(baseURL: baseURL, model: model, allowsSending: allow)
+        if updated != settings || !key.isEmpty { cancelAdvice() }
+        settings = updated
+        defaults.set(try JSONEncoder().encode(updated), forKey: "advisorSettings")
+    }
+
+    func removeKey(for baseURL: String) throws {
+        let endpoint = try AdvisorSettings.endpoint(for: baseURL)
+        try AdvisorKeychain.remove(for: endpoint)
+        if endpoint == (try? AdvisorSettings.endpoint(for: settings.baseURL)) { cancelAdvice() }
+    }
+
+    private func refreshAfterObservation() async {
+        if let active = healthTask {
+            // An update may have arrived after an in-flight query took its snapshot.
+            _ = await active.value
+        }
+        guard canRefreshInBackground else { return }
+        _ = await refreshLocal()
+    }
+
+    private func refreshLocal() async -> Bool {
+        if let healthTask { return await healthTask.value }
+        let id = UUID()
+        healthTaskID = id
+        let task = Task { [weak self] in
+            guard let self else { return false }
+            let success = await loadAndAssess(id: id)
+            if healthTaskID == id { healthTask = nil }
+            return success
+        }
+        healthTask = task
+        return await task.value
+    }
+
+    private func loadAndAssess(id: UUID) async -> Bool {
+        let now = Date()
+        let calendar = Calendar.current
+        let result: HealthData
+        if let profile = mockProfile {
+            result = MockHealthDataSource.load(profile, at: now, calendar: calendar)
+        } else {
+            loadHistoryIfNeeded()
+            guard health.isAvailable else { healthStatus = .unavailable; return false }
+            guard defaults.bool(forKey: "didRequestHealthAccess") else {
+                if healthStatus != .failed { healthStatus = .needsPermission }
+                return false
+            }
+            guard UIApplication.shared.isProtectedDataAvailable else {
+                healthStatus = .protectedData
+                updateAssessment(context: snapshot.context, feeling: snapshot.feeling, at: now, calendar: calendar)
+                return false
+            }
+            if lastReadAt == nil { healthStatus = .reading }
+            do {
+                result = try await health.load(at: now, calendar: calendar)
+            } catch {
+                guard healthTaskID == id, !Task.isCancelled else { return false }
+                healthStatus = (error as? HealthReadError) == .protectedData ? .protectedData : .failed
+                updateAssessment(context: snapshot.context, feeling: snapshot.feeling, at: now, calendar: calendar)
+                return false
+            }
+        }
+        guard healthTaskID == id, !Task.isCancelled else { return false }
+        data = result
+        baselineDay = nil
+        lastReadAt = Date()
+        failedMetrics = result.failedMetrics
+        healthStatus = .ready
+        updateAssessment(context: snapshot.context, feeling: snapshot.feeling, at: now, calendar: calendar)
+        if mockProfile != nil {
+            updateMockTrend(at: now, calendar: calendar)
+        } else {
+            if let score = snapshot.score {
+                history.recordDaily(score: score, at: now, calendar: calendar)
+                historyNeedsSave = true
+            }
+            if historyNeedsSave { saveHistory(at: now) }
+        }
+        return true
+    }
+
+    private func updateAssessment(context: ActivityContext, feeling: Feeling,
+                                  at now: Date = Date(), calendar: Calendar = .current) {
+        let day = calendar.startOfDay(for: now)
+        if baselineDay != day {
+            baseline = PersonalBaselineEngine().build(history: data.samples, at: now, calendar: calendar)
+            baselineDay = day
+        }
+        let sleep = data.latestSleep(at: now)
+        let updated = LocalVitalityEngine.assess(
+            AssessmentInput(samples: data.samples, sleepStages: sleep?.stages, context: context, feeling: feeling),
+            baseline: baseline, at: now, calendar: calendar
+        )
+        if let advisedSnapshot, !canApplyAdvice(from: advisedSnapshot, to: updated) { cancelAdvice() }
+        self.sleep = sleep
+        snapshot = updated
+    }
+
+    private func canApplyAdvice(from original: VitalitySnapshot, to current: VitalitySnapshot) -> Bool {
+        original.context == current.context && original.feeling == current.feeling && current.feeling != .unwell
+            && AdviceReference(current).matchesAdvice(AdviceReference(original))
+            && original.evidence.filter { $0.influence > 0 }.allSatisfy { old in
+                current.evidence.contains {
+                    $0.metric == old.metric && $0.dimension == old.dimension
+                        && $0.influence > 0 && $0.freshness == old.freshness
+                }
+            }
+    }
+
+    private func requestAdvice(explicit: Bool) {
+        guard mockProfile == nil, snapshot.feeling != .unwell, snapshot.score != nil,
+              settings.allowsSending, adviceTask == nil, explicit || historyLoaded,
+              UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        let now = Date(), calendar = Calendar.current
+        let reference = AdviceReference(snapshot)
+        let morningSample = snapshot.evidence.filter { $0.freshness == .overnight }.compactMap(\.sampledAt).max()
+        let isMorning = (4..<12).contains(calendar.component(.hour, from: now))
+        let hasMorningRequest = history.lastMorningAt.map { calendar.isDate($0, inSameDayAs: now) } ?? false
+        let morning = !explicit && isMorning && !hasMorningRequest && (morningSample.map {
+            $0 > (history.lastMorningSample ?? .distantPast)
+        } ?? false)
+        if !explicit && !morning {
+            guard let previous = history.lastRequestReference else {
+                history.lastRequestReference = reference
+                saveHistory(at: now)
+                return
+            }
+            let elapsed = now.timeIntervalSince(history.lastRequestAt ?? .distantPast)
+            guard elapsed >= 3600, reference.hasChanged(from: previous) else { return }
+        }
+        let provider: DeepSeekDirectProvider
+        do {
+            guard let configured = try settings.provider() else {
+                adviceStatus = .local("请在设置中填写此服务的 API Key。")
+                return
+            }
+            provider = configured
+        } catch {
+            adviceStatus = .local((error as? AdvisorSettingsError)?.errorDescription)
+            return
+        }
+
+        let id = UUID()
+        adviceID = id
+        let input = snapshot
+        advisedSnapshot = input
+        let consent = AdvisorConsent(granted: settings.allowsSending)
+        cloudAdvice = nil
+        adviceStatus = .loading
+        history.lastRequestAt = now
+        history.lastRequestReference = reference
+        if morning {
+            history.lastMorningAt = now
+            history.lastMorningSample = morningSample
+        }
+        saveHistory(at: now)
+        adviceTask = Task { [weak self] in
+            let result = await AdvisorService.evaluate(input, provider: provider, consent: consent)
+            guard let self, adviceID == id, !Task.isCancelled else { return }
+            adviceTask = nil
+            guard canApplyAdvice(from: input, to: snapshot) else { cancelAdvice(); return }
+            switch result.source {
+            case .local:
+                adviceStatus = .local(nil)
+            case .provider:
+                cloudAdvice = result.advice
+                adviceStatus = .remote
+            case .invalidResponse:
+                adviceStatus = .local("DeepSeek 返回的解读格式有误。")
+            case .requestFailed(let error):
+                adviceStatus = .local(requestMessage(for: error))
+            }
+        }
+    }
+
+    private func requestMessage(for error: Error) -> String {
+        if let error = error as? DeepSeekError, let message = error.errorDescription { return message }
+        switch (error as? URLError)?.code {
+        case .timedOut: return "DeepSeek 请求超时。"
+        case .notConnectedToInternet, .networkConnectionLost: return "网络连接不可用。"
+        default: return "暂时连不上 DeepSeek。"
+        }
+    }
+
+    private func cancelAdvice() {
+        adviceTask?.cancel()
+        adviceTask = nil
+        adviceID = UUID()
+        advisedSnapshot = nil
+        cloudAdvice = nil
+        adviceStatus = .local(nil)
+    }
+
+    private func cancelSelfCheck() {
+        selfCheckTask?.cancel()
+        selfCheckTask = nil
+        selfCheckID = UUID()
+        isSelfChecking = false
+    }
+
+    private func recordSelfCheck() {
+        let now = Date()
+        let record = SelfCheckRecord(id: UUID(), date: now, context: snapshot.context, feeling: snapshot.feeling,
+                                     score: snapshot.score)
+        if mockProfile == nil {
+            loadHistoryIfNeeded()
+            history.checks.append(record)
+            saveHistory(at: now)
+        } else {
+            mockHistory.checks.append(record)
+        }
+    }
+
+    private func loadHistoryIfNeeded() {
+        guard !historyLoaded, UIApplication.shared.isProtectedDataAvailable else { return }
+        do {
+            var saved = try historyFile.load()
+            saved.checks.append(contentsOf: history.checks)
+            for day in history.daily { saved.recordDaily(score: day.score, at: day.date, calendar: .current) }
+            history = saved
+            history.trim(at: Date(), calendar: .current)
+            historyLoaded = true
+            historyIssue = false
+            if historyNeedsSave { saveHistory(at: Date()) }
+        } catch {
+            historyIssue = true
+        }
+    }
+
+    private func saveHistory(at date: Date) {
+        historyNeedsSave = true
+        guard historyLoaded, UIApplication.shared.isProtectedDataAvailable else { return }
+        history.trim(at: date, calendar: .current)
+        do {
+            try historyFile.save(history)
+            historyNeedsSave = false
+            historyIssue = false
+        } catch {
+            historyIssue = true
+        }
+    }
+
+    private func updateMockTrend(at now: Date, calendar: Calendar) {
+        let today = calendar.startOfDay(for: now)
+        mockHistory.daily = (0..<14).reversed().compactMap { index in
+            guard let date = calendar.date(byAdding: .day, value: -index, to: today),
+                  let afternoon = calendar.date(bySettingHour: 15, minute: 0, second: 0, of: date) else { return nil }
+            let sampledAt = index == 0 ? now : afternoon
+            let baseline = PersonalBaselineEngine().build(history: data.samples, at: sampledAt, calendar: calendar)
+            let result = LocalVitalityEngine.assess(AssessmentInput(samples: data.samples), baseline: baseline,
+                                                    at: sampledAt, calendar: calendar)
+            return result.score.map { DailyAssessment(date: sampledAt, score: $0) }
+        }
+    }
+}

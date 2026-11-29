@@ -1,0 +1,619 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		000000000000000000000008 /* VitalityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000003 /* VitalityWidget.swift */; };
+		00000000000000000000000A /* AreyouokCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000007 /* AreyouokCore */; };
+		000000000000000000000014 /* AreyouokWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000010 /* AreyouokWatchApp.swift */; };
+		000000000000000000000016 /* AreyouokCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000013 /* AreyouokCore */; };
+		00000000000000000000001A /* AreyouokWatchWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000006 /* AreyouokWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		000000000000000000000024 /* AreyouokApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000020 /* AreyouokApp.swift */; };
+		000000000000000000000026 /* AreyouokCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000023 /* AreyouokCore */; };
+		00000000000000000000002A /* AreyouokWatchApp.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 000000000000000000000012 /* AreyouokWatchApp.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		000000000000000000000041 /* HealthKitDataSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000040 /* HealthKitDataSource.swift */; };
+		000000000000000000000043 /* HealthSampleProcessing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000042 /* HealthSampleProcessing.swift */; };
+		000000000000000000000045 /* MockHealthDataSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000044 /* MockHealthDataSource.swift */; };
+		000000000000000000000048 /* AdvisorSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000047 /* AdvisorSettings.swift */; };
+		00000000000000000000004A /* DeepSeekDirectProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000049 /* DeepSeekDirectProvider.swift */; };
+		00000000000000000000004D /* AssessmentHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000004C /* AssessmentHistoryStore.swift */; };
+		00000000000000000000004F /* AssessmentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000004E /* AssessmentStore.swift */; };
+		000000000000000000000051 /* BackgroundRefreshScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000050 /* BackgroundRefreshScheduler.swift */; };
+		000000000000000000000054 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000053 /* DashboardView.swift */; };
+		000000000000000000000056 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000055 /* HistoryView.swift */; };
+		000000000000000000000058 /* SelfCheckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000057 /* SelfCheckView.swift */; };
+		00000000000000000000005A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000059 /* SettingsView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		000000000000000000000018 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 00000000000000000000000F;
+			remoteInfo = AreyouokWatchWidgets;
+		};
+		000000000000000000000028 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 00000000000000000000001F;
+			remoteInfo = AreyouokWatchApp;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		00000000000000000000001B /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				00000000000000000000001A /* AreyouokWatchWidgets.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000002B /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				00000000000000000000002A /* AreyouokWatchApp.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		000000000000000000000003 /* VitalityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VitalityWidget.swift; sourceTree = "<group>"; };
+		000000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		000000000000000000000006 /* AreyouokWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AreyouokWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000010 /* AreyouokWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AreyouokWatchApp.swift; sourceTree = "<group>"; };
+		000000000000000000000012 /* AreyouokWatchApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AreyouokWatchApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000020 /* AreyouokApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AreyouokApp.swift; sourceTree = "<group>"; };
+		000000000000000000000022 /* AreyouokApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AreyouokApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000040 /* HealthKitDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitDataSource.swift; sourceTree = "<group>"; };
+		000000000000000000000042 /* HealthSampleProcessing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSampleProcessing.swift; sourceTree = "<group>"; };
+		000000000000000000000044 /* MockHealthDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockHealthDataSource.swift; sourceTree = "<group>"; };
+		000000000000000000000047 /* AdvisorSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdvisorSettings.swift; sourceTree = "<group>"; };
+		000000000000000000000049 /* DeepSeekDirectProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekDirectProvider.swift; sourceTree = "<group>"; };
+		00000000000000000000004C /* AssessmentHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssessmentHistoryStore.swift; sourceTree = "<group>"; };
+		00000000000000000000004E /* AssessmentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssessmentStore.swift; sourceTree = "<group>"; };
+		000000000000000000000050 /* BackgroundRefreshScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefreshScheduler.swift; sourceTree = "<group>"; };
+		000000000000000000000053 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		000000000000000000000055 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
+		000000000000000000000057 /* SelfCheckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfCheckView.swift; sourceTree = "<group>"; };
+		000000000000000000000059 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		00000000000000000000005C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		00000000000000000000005D /* AreyouokApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AreyouokApp.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		00000000000000000000000B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00000000000000000000000A /* AreyouokCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000017 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000016 /* AreyouokCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000027 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000026 /* AreyouokCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		000000000000000000000005 /* AreyouokWatchWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000003 /* VitalityWidget.swift */,
+				000000000000000000000004 /* Info.plist */,
+			);
+			path = AreyouokWatchWidgets;
+			sourceTree = "<group>";
+		};
+		000000000000000000000011 /* AreyouokWatchApp */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000010 /* AreyouokWatchApp.swift */,
+			);
+			path = AreyouokWatchApp;
+			sourceTree = "<group>";
+		};
+		000000000000000000000021 /* AreyouokApp */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000020 /* AreyouokApp.swift */,
+				000000000000000000000046 /* HealthDataLayer */,
+				00000000000000000000004B /* AIAnalysisLayer */,
+				000000000000000000000052 /* Assessment */,
+				00000000000000000000005B /* Views */,
+				00000000000000000000005C /* Info.plist */,
+				00000000000000000000005D /* AreyouokApp.entitlements */,
+			);
+			path = AreyouokApp;
+			sourceTree = "<group>";
+		};
+		000000000000000000000030 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000022 /* AreyouokApp.app */,
+				000000000000000000000012 /* AreyouokWatchApp.app */,
+				000000000000000000000006 /* AreyouokWatchWidgets.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		000000000000000000000031 = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000021 /* AreyouokApp */,
+				000000000000000000000011 /* AreyouokWatchApp */,
+				000000000000000000000005 /* AreyouokWatchWidgets */,
+				000000000000000000000030 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		000000000000000000000046 /* HealthDataLayer */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000040 /* HealthKitDataSource.swift */,
+				000000000000000000000042 /* HealthSampleProcessing.swift */,
+				000000000000000000000044 /* MockHealthDataSource.swift */,
+			);
+			path = HealthDataLayer;
+			sourceTree = "<group>";
+		};
+		00000000000000000000004B /* AIAnalysisLayer */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000047 /* AdvisorSettings.swift */,
+				000000000000000000000049 /* DeepSeekDirectProvider.swift */,
+			);
+			path = AIAnalysisLayer;
+			sourceTree = "<group>";
+		};
+		000000000000000000000052 /* Assessment */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000004C /* AssessmentHistoryStore.swift */,
+				00000000000000000000004E /* AssessmentStore.swift */,
+				000000000000000000000050 /* BackgroundRefreshScheduler.swift */,
+			);
+			path = Assessment;
+			sourceTree = "<group>";
+		};
+		00000000000000000000005B /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000053 /* DashboardView.swift */,
+				000000000000000000000055 /* HistoryView.swift */,
+				000000000000000000000057 /* SelfCheckView.swift */,
+				000000000000000000000059 /* SettingsView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		00000000000000000000000F /* AreyouokWatchWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000000E /* Build configuration list for PBXNativeTarget "AreyouokWatchWidgets" */;
+			buildPhases = (
+				000000000000000000000009 /* Sources */,
+				00000000000000000000000B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AreyouokWatchWidgets;
+			packageProductDependencies = (
+				000000000000000000000007 /* AreyouokCore */,
+			);
+			productName = AreyouokWatchWidgets;
+			productReference = 000000000000000000000006 /* AreyouokWatchWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		00000000000000000000001F /* AreyouokWatchApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000001E /* Build configuration list for PBXNativeTarget "AreyouokWatchApp" */;
+			buildPhases = (
+				000000000000000000000015 /* Sources */,
+				000000000000000000000017 /* Frameworks */,
+				00000000000000000000001B /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000000019 /* PBXTargetDependency */,
+			);
+			name = AreyouokWatchApp;
+			packageProductDependencies = (
+				000000000000000000000013 /* AreyouokCore */,
+			);
+			productName = AreyouokWatchApp;
+			productReference = 000000000000000000000012 /* AreyouokWatchApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		00000000000000000000002F /* AreyouokApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000002E /* Build configuration list for PBXNativeTarget "AreyouokApp" */;
+			buildPhases = (
+				000000000000000000000025 /* Sources */,
+				000000000000000000000027 /* Frameworks */,
+				00000000000000000000002B /* Embed Watch Content */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000000029 /* PBXTargetDependency */,
+			);
+			name = AreyouokApp;
+			packageProductDependencies = (
+				000000000000000000000023 /* AreyouokCore */,
+			);
+			productName = AreyouokApp;
+			productReference = 000000000000000000000022 /* AreyouokApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				TargetAttributes = {
+					00000000000000000000002F = {
+						SystemCapabilities = {
+							com.apple.BackgroundModes = {
+								enabled = 1;
+							};
+							com.apple.HealthKit = {
+								enabled = 1;
+							};
+						};
+					};
+				};
+			};
+			buildConfigurationList = 000000000000000000000034 /* Build configuration list for PBXProject "Areyouok" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 000000000000000000000031;
+			packageReferences = (
+				000000000000000000000002 /* XCLocalSwiftPackageReference "Packages/AreyouokCore" */,
+			);
+			productRefGroup = 000000000000000000000030 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				00000000000000000000002F /* AreyouokApp */,
+				00000000000000000000001F /* AreyouokWatchApp */,
+				00000000000000000000000F /* AreyouokWatchWidgets */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		000000000000000000000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000008 /* VitalityWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000015 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000014 /* AreyouokWatchApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000025 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000024 /* AreyouokApp.swift in Sources */,
+				000000000000000000000041 /* HealthKitDataSource.swift in Sources */,
+				000000000000000000000043 /* HealthSampleProcessing.swift in Sources */,
+				000000000000000000000045 /* MockHealthDataSource.swift in Sources */,
+				000000000000000000000048 /* AdvisorSettings.swift in Sources */,
+				00000000000000000000004A /* DeepSeekDirectProvider.swift in Sources */,
+				00000000000000000000004D /* AssessmentHistoryStore.swift in Sources */,
+				00000000000000000000004F /* AssessmentStore.swift in Sources */,
+				000000000000000000000051 /* BackgroundRefreshScheduler.swift in Sources */,
+				000000000000000000000054 /* DashboardView.swift in Sources */,
+				000000000000000000000056 /* HistoryView.swift in Sources */,
+				000000000000000000000058 /* SelfCheckView.swift in Sources */,
+				00000000000000000000005A /* SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		000000000000000000000019 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 00000000000000000000000F /* AreyouokWatchWidgets */;
+			targetProxy = 000000000000000000000018 /* PBXContainerItemProxy */;
+		};
+		000000000000000000000029 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 00000000000000000000001F /* AreyouokWatchApp */;
+			targetProxy = 000000000000000000000028 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		00000000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H83PUCFYG3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AreyouokWatchWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "身体活力";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.areyouok.app.watchkitapp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		00000000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H83PUCFYG3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AreyouokWatchWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "身体活力";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.areyouok.app.watchkitapp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		00000000000000000000001C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H83PUCFYG3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Areyouok;
+				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = org.areyouok.app;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.areyouok.app.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		00000000000000000000001D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H83PUCFYG3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Areyouok;
+				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = org.areyouok.app;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.areyouok.app.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
+		00000000000000000000002C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = AreyouokApp/AreyouokApp.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H83PUCFYG3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AreyouokApp/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Areyouok;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.areyouok.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		00000000000000000000002D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = AreyouokApp/AreyouokApp.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = H83PUCFYG3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AreyouokApp/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Areyouok;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.areyouok.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		000000000000000000000032 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		000000000000000000000033 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ONLY_ACTIVE_ARCH = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		00000000000000000000000E /* Build configuration list for PBXNativeTarget "AreyouokWatchWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000000C /* Debug */,
+				00000000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000001E /* Build configuration list for PBXNativeTarget "AreyouokWatchApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000001C /* Debug */,
+				00000000000000000000001D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000002E /* Build configuration list for PBXNativeTarget "AreyouokApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000002C /* Debug */,
+				00000000000000000000002D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000034 /* Build configuration list for PBXProject "Areyouok" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000032 /* Debug */,
+				000000000000000000000033 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		000000000000000000000002 /* XCLocalSwiftPackageReference "Packages/AreyouokCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/AreyouokCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		000000000000000000000007 /* AreyouokCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000002 /* XCLocalSwiftPackageReference "Packages/AreyouokCore" */;
+			productName = AreyouokCore;
+		};
+		000000000000000000000013 /* AreyouokCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000002 /* XCLocalSwiftPackageReference "Packages/AreyouokCore" */;
+			productName = AreyouokCore;
+		};
+		000000000000000000000023 /* AreyouokCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000002 /* XCLocalSwiftPackageReference "Packages/AreyouokCore" */;
+			productName = AreyouokCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 000000000000000000000001 /* Project object */;
+}

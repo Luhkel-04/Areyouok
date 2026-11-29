@@ -30,7 +30,6 @@ playground.xcworkspace
 # Swift Package Manager
 .build/
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
-Packages/
 Package.pins
 
 # Local secrets & signing overrides

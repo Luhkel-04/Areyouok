@@ -1,0 +1,359 @@
+import SwiftUI
+import AreyouokCore
+
+struct DashboardView: View {
+    let store: AssessmentStore
+    @State private var showingCheck = false
+
+    private var palette: SRGBColor { OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0)) }
+    private var ink: Color { palette.prefersDarkText ? .black : .white }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
+                        SafetyAlertView(advice: alert)
+                    }
+                    if let profile = store.mockProfile {
+                        Label("模拟数据 · \(profile.title)", systemImage: "testtube.2")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    hero
+                    if let message = store.healthStatus.message {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label(message, systemImage: "heart.text.square")
+                                .font(.subheadline)
+                            if store.healthStatus == .needsPermission {
+                                Button("连接苹果健康") { Task { await store.requestHealthAccess() } }
+                                    .buttonStyle(.bordered)
+                                    .disabled(store.isRequestingHealthAccess)
+                            }
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 20))
+                    }
+                    baselineDetails
+                    Text(SafetyGuardrail.disclaimer)
+                        .font(.footnote)
+                        .foregroundStyle(ink.opacity(0.70))
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .frame(maxWidth: 620)
+                .frame(maxWidth: .infinity)
+            }
+            .background {
+                VitalityBackground(palette: palette)
+                    .ignoresSafeArea()
+            }
+            .foregroundStyle(ink)
+            .refreshable { await store.refreshForeground() }
+            .navigationTitle("身体活力")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink {
+                        HistoryView(store: store)
+                    } label: {
+                        Label("趋势与记录", systemImage: "chart.bar.xaxis")
+                            .labelStyle(.iconOnly)
+                    }
+                    NavigationLink {
+                        SettingsView(store: store)
+                    } label: {
+                        Label("设置", systemImage: "gearshape")
+                            .labelStyle(.iconOnly)
+                    }
+                }
+            }
+            .sheet(isPresented: $showingCheck) {
+                SelfCheckView(store: store)
+            }
+        }
+        .tint(Color(red: 0.15, green: 0.27, blue: 0.23))
+    }
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let score = store.snapshot.score, let level = store.snapshot.level {
+                VStack(alignment: .leading, spacing: 1) {
+                    if store.snapshot.feeling != .unwell {
+                        Text(level.title).font(.headline)
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(score, format: .number)
+                            .font(.system(size: 90, weight: .light, design: .serif))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.45)
+                            .contentTransition(.numericText())
+                        Text("/ 100")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(ink.opacity(0.66))
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(store.snapshot.feeling == .unwell ? "活力分 \(score)" : "活力分 \(score)，\(level.title)")
+            } else {
+                Text("数据不足")
+                    .font(.system(.largeTitle, design: .serif))
+                    .padding(.vertical, 12)
+            }
+
+            if store.snapshot.feeling != .unwell {
+                VStack(alignment: .leading, spacing: 8) {
+                    if store.advice.headline != "数据不足" {
+                        Text(store.advice.headline).font(.title3.bold())
+                    }
+                    if store.advice.summary != store.advice.dataConfidenceNote {
+                        Text(store.advice.summary).font(.subheadline)
+                    }
+                    ForEach(Array(store.advice.actionAdvice.prefix(2).enumerated()), id: \.offset) { _, action in
+                        Label(action, systemImage: "arrow.right")
+                            .font(.subheadline)
+                    }
+                    Text(store.advice.dataConfidenceNote)
+                        .font(.footnote)
+                        .foregroundStyle(ink.opacity(0.73))
+                    adviceStatus
+                }
+            }
+
+            Button {
+                showingCheck = true
+            } label: {
+                HStack {
+                    Text("我现在怎么样？")
+                    Spacer(minLength: 12)
+                    Image(systemName: "arrow.up.right")
+                }
+                .font(.headline)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .foregroundStyle(.white)
+                .background(Color(red: 0.12, green: 0.20, blue: 0.17), in: RoundedRectangle(cornerRadius: 17))
+            }
+            .buttonStyle(.plain)
+
+            if let date = store.lastReadAt {
+                Label {
+                    Text("上次读取 \(date.formatted(date: .abbreviated, time: .shortened))")
+                } icon: {
+                    Image(systemName: "clock")
+                }
+                .font(.footnote)
+                .foregroundStyle(ink.opacity(0.70))
+            }
+            if store.snapshot.suggestsBreathingCheck && store.lastReadAt != nil && store.snapshot.feeling != .unwell {
+                Text("近期没有 HRV 样本。休息时可用 Apple Watch 的「正念 → 呼吸」补采。")
+                    .font(.footnote)
+                    .foregroundStyle(ink.opacity(0.74))
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ink.opacity(palette.cardOpacity * 0.45), in: RoundedRectangle(cornerRadius: 26))
+    }
+
+    @ViewBuilder private var adviceStatus: some View {
+        if store.isSelfChecking {
+            ProgressView("正在更新本地结果").font(.footnote)
+        } else {
+            switch store.adviceStatus {
+            case .local(let message):
+                Text(message.map { "本地建议 · \($0)" } ?? "本地建议")
+                    .font(.footnote.weight(.semibold))
+            case .loading:
+                ProgressView("正在获取 DeepSeek 解读").font(.footnote)
+            case .remote:
+                Label("DeepSeek 解读", systemImage: "sparkles").font(.footnote.weight(.semibold))
+            }
+        }
+    }
+
+    private var baselineDetails: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("评分依据").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            ForEach(AreyouokCore.Dimension.allCases, id: \.self) { dimension in
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(store.snapshot.evidence.filter { $0.dimension == dimension }, id: \.metric) {
+                            evidenceRow($0)
+                        }
+                        if dimension == .sleep, let stages = store.sleep?.stages {
+                            Text("核心睡眠 \(Int(stages.coreMinutes.rounded())) 分钟 · 深睡 \(Int(stages.deepMinutes.rounded())) 分钟 · REM \(Int(stages.remMinutes.rounded())) 分钟")
+                                .font(.footnote)
+                        }
+                    }
+                    .padding(.top, 12)
+                } label: {
+                    HStack {
+                        Text(dimension.title).font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 8)
+                        if let score = store.snapshot.subscores[dimension] {
+                            Text("\(Int(score.rounded())) 分").monospacedDigit()
+                        } else {
+                            Text("依据不足")
+                        }
+                    }
+                    .font(.subheadline)
+                }
+                .tint(ink)
+                .padding(16)
+                .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 18))
+            }
+        }
+    }
+
+    private func evidenceRow(_ evidence: MetricEvidence) -> some View {
+        let sample = store.matchingSample(for: evidence)
+        let period = sample?.period ?? (evidence.dimension == .daytime ? .daytime : .night)
+        let baseline = store.baseline.entry(for: evidence.metric, period: period)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(evidence.metric.title)
+                if let sample {
+                    Spacer(minLength: 8)
+                    Text("\(sample.value.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit)")
+                        .monospacedDigit()
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            if let date = evidence.sampledAt {
+                let relative = store.snapshot.assessedAt.timeIntervalSince(date)
+                Text("\(evidence.freshness.title) · \(date.formatted(date: .abbreviated, time: .shortened)) · \(ageLabel(relative))")
+            } else {
+                Text("暂无样本")
+            }
+            if let center = baseline.center {
+                Text("基线 \(center.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit)")
+            }
+            if let deviation = evidence.deviation {
+                Text("偏离基线 \(deviation.formatted(.number.precision(.fractionLength(1)))) 个波动尺度")
+            }
+            if let note = baseline.progressNote { Text(note) }
+        }
+        .font(.footnote)
+    }
+
+    private func ageLabel(_ age: TimeInterval) -> String {
+        let minutes = max(0, Int(age / 60))
+        if minutes == 0 { return "不到 1 分钟前" }
+        if minutes < 60 { return "\(minutes) 分钟前" }
+        if minutes < 1440 { return "\(minutes / 60) 小时前" }
+        return "\(minutes / 1440) 天前"
+    }
+}
+
+private struct VitalityBackground: View {
+    let palette: SRGBColor
+
+    var body: some View {
+        let tint = Color(red: palette.red, green: palette.green, blue: palette.blue)
+        let paper = Color(red: 0.98, green: 0.96, blue: 0.92)
+        if #available(iOS 18, *) {
+            MeshGradient(width: 3, height: 3,
+                         points: [[0, 0], [0.5, 0], [1, 0], [0, 0.46], [0.59, 0.36], [1, 0.54],
+                                  [0, 1], [0.5, 1], [1, 1]],
+                         colors: [tint, tint, paper, tint, paper, tint, paper, paper, paper])
+        } else {
+            ZStack {
+                LinearGradient(colors: [tint, paper], startPoint: .topLeading, endPoint: .bottom)
+                RadialGradient(colors: [paper.opacity(0.9), paper.opacity(0)], center: .topTrailing,
+                               startRadius: 30, endRadius: 360)
+            }
+        }
+    }
+}
+
+struct SafetyAlertView: View {
+    let advice: VitalityAdvice
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(advice.headline, systemImage: "exclamationmark.shield.fill")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(advice.actionAdvice, id: \.self) { Text($0).font(.subheadline) }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(Color(red: 0.33, green: 0.09, blue: 0.06))
+        .background(Color(red: 1, green: 0.87, blue: 0.79), in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+extension AssessmentStore.HealthStatus {
+    var message: String? {
+        switch self {
+        case .needsPermission: "连接苹果健康后，就能在手机上计算活力分。"
+        case .unavailable: "这台设备的 HealthKit 不可用。可在设置中试用模拟数据。"
+        case .reading: "正在读取健康样本…"
+        case .ready: nil
+        case .protectedData: "健康数据暂时受保护。解锁后会补读。"
+        case .failed: "暂时无法读取健康数据。可以下拉重试，或在设置中检查权限。"
+        }
+    }
+}
+
+extension VitalityLevel {
+    var title: String {
+        switch self {
+        case .peak: "活力充沛"
+        case .good: "状态良好"
+        case .moderate: "精力一般"
+        case .rest: "需要休息"
+        }
+    }
+}
+
+extension AreyouokCore.Dimension {
+    var title: String {
+        switch self {
+        case .sleep: "睡眠恢复"
+        case .nightVitals: "夜间生命体征"
+        case .daytime: "日内状态"
+        }
+    }
+}
+
+extension Freshness {
+    var title: String {
+        switch self {
+        case .realtime: "实时"
+        case .recent: "近期"
+        case .stale: "已过期"
+        case .overnight: "夜间"
+        case .missing: "暂无"
+        }
+    }
+}
+
+extension Metric {
+    var title: String {
+        switch self {
+        case .sleepMinutes: "睡眠时长"
+        case .awakeMinutes: "夜间觉醒"
+        case .restingHeartRate: "静息心率"
+        case .respiratoryRate: "呼吸频率"
+        case .oxygenPercent: "血氧饱和度"
+        case .wristTemperature: "睡眠手腕温度"
+        case .heartRate: "心率"
+        case .hrvSDNN: "心率变异性 · SDNN"
+        }
+    }
+
+    var unit: String {
+        switch self {
+        case .sleepMinutes, .awakeMinutes: "分钟"
+        case .restingHeartRate, .heartRate: "次/分钟"
+        case .respiratoryRate: "次/分钟"
+        case .oxygenPercent: "%"
+        case .wristTemperature: "°C"
+        case .hrvSDNN: "毫秒"
+        }
+    }
+}

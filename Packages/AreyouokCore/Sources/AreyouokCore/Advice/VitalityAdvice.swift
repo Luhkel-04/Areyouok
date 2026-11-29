@@ -1,0 +1,56 @@
+import Foundation
+
+public enum CautionLevel: String, Codable, Sendable { case normal, paceDown, restNow, safetyAlert }
+
+public struct VitalityAdvice: Codable, Equatable, Sendable {
+    public let headline: String
+    public let summary: String
+    public let actionAdvice: [String]
+    public let keyDrivers: [String]
+    public let cautionLevel: CautionLevel
+    public let dataConfidenceNote: String
+}
+
+public enum LocalAdvisor {
+    public static func advice(for snapshot: VitalitySnapshot) -> VitalityAdvice {
+        if let alert = SafetyGuardrail.alert(for: snapshot.feeling) { return alert }
+        let caution: CautionLevel
+        switch snapshot.level {
+        case .rest: caution = .restNow
+        case .moderate, nil: caution = .paceDown
+        case .peak, .good: caution = snapshot.feeling == .tired ? .paceDown : .normal
+        }
+        let headline: String
+        let action: String
+        switch caution {
+        case .restNow, .safetyAlert: (headline, action) = ("先休息一下", "暂停手头的活动，休息后再自查。")
+        case .paceDown: (headline, action) = ("放缓节奏", "降低活动强度，留意自己的感受。")
+        case .normal: (headline, action) = ("按平常节奏活动", "随时留意体感变化。")
+        }
+        let supported = snapshot.evidence.filter { $0.influence > 0 }
+        let note: String
+        if supported.isEmpty { note = "数据不足，暂时无法估分。" }
+        else if supported.allSatisfy({ $0.freshness == .overnight || $0.freshness == .stale }) {
+            note = "依据昨夜或较早的样本，当前状态仍需结合体感。"
+        } else if snapshot.subscores.count < 3 { note = "部分维度缺失，已按可用样本估分。" }
+        else { note = "结果依据本次可用样本。" }
+        return .init(headline: snapshot.score == nil ? "数据不足" : headline, summary: note,
+                     actionAdvice: [action], keyDrivers: snapshot.keyDrivers.map { $0.metric.label },
+                     cautionLevel: caution, dataConfidenceNote: note)
+    }
+}
+
+private extension Metric {
+    var label: String {
+        switch self {
+        case .sleepMinutes: return "睡眠时长"
+        case .awakeMinutes: return "夜间觉醒"
+        case .restingHeartRate: return "静息心率"
+        case .respiratoryRate: return "呼吸频率"
+        case .oxygenPercent: return "血氧"
+        case .wristTemperature: return "睡眠手腕温度"
+        case .heartRate: return "心率"
+        case .hrvSDNN: return "心率变异性"
+        }
+    }
+}
