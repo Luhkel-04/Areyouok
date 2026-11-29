@@ -16,11 +16,12 @@ struct SleepEpisode: Sendable {
     let asleepMinutes: Double
     let awakeMinutes: Double?
     let stages: SleepStages?
+    var asleepIntervals: [DateInterval]? = nil
 
     var samples: [MetricSample] {
-        var result = [MetricSample(.sleepMinutes, asleepMinutes, at: interval.end, period: .night)]
+        var result = [MetricSample(.sleepMinutes, asleepMinutes, at: interval.end, period: .night, referenceDate: interval.end)]
         if let awakeMinutes {
-            result.append(MetricSample(.awakeMinutes, awakeMinutes, at: interval.end, period: .night))
+            result.append(MetricSample(.awakeMinutes, awakeMinutes, at: interval.end, period: .night, referenceDate: interval.end))
         }
         return result
     }
@@ -72,9 +73,9 @@ enum HealthSampleProcessing {
             let stages = detailedSource.flatMap { detailed[$0] }.flatMap(stageMinutes)
             return SleepEpisode(interval: interval, asleepMinutes: duration(asleep) / 60,
                                 awakeMinutes: stages != nil || !awake.isEmpty ? max(0, awakeTime / 60) : nil,
-                                stages: stages)
+                                stages: stages, asleepIntervals: asleep)
         }
-        let byNight = Dictionary(grouping: candidates) { nightDate(for: $0.interval.end, calendar: calendar) }
+        let byNight = Dictionary(grouping: candidates) { calendar.startOfDay(for: $0.interval.end) }
         let selected = byNight.values.compactMap { episodes in episodes.max(by: shorterEpisode) }
         return selected.sorted { $0.interval.end < $1.interval.end }
     }
@@ -90,18 +91,23 @@ enum HealthSampleProcessing {
     }
 
     static func classify(_ samples: [MetricSample], sleep: [SleepEpisode], calendar: Calendar) -> [MetricSample] {
-        let nights = Dictionary(grouping: sleep) { nightDate(for: $0.interval.end, calendar: calendar) }
+        let nights = Dictionary(grouping: sleep) { calendar.startOfDay(for: $0.interval.end) }
         return samples.compactMap { sample in
+            if sample.metric == .restingHeartRate { return sample }
             let searchDay = nightDate(for: sample.sampledAt, calendar: calendar)
-            let episode = nights[searchDay]?.first
-            let isNight = episode.map { $0.interval.contains(sample.sampledAt) }
+            let expected = nights[searchDay]?.first
+            let episode = expected?.interval.contains(sample.sampledAt) == true ? expected
+                : sleep.first { $0.interval.contains(sample.sampledAt) } ?? expected
+            let isNight = episode.map { ($0.asleepIntervals ?? [$0.interval]).contains { $0.contains(sample.sampledAt) } }
                 ?? (calendar.component(.hour, from: sample.sampledAt) < 6)
             switch sample.metric {
             case .respiratoryRate where !isNight, .oxygenPercent where !isNight:
                 return nil
             default:
                 return MetricSample(sample.metric, sample.value, at: sample.sampledAt,
-                                    period: isNight || sample.metric == .wristTemperature ? .night : .daytime)
+                                    period: isNight || sample.metric == .wristTemperature ? .night : .daytime,
+                                    referenceDate: isNight || sample.metric == .wristTemperature ? episode?.interval.end ?? searchDay : nil,
+                                    estimatedNight: isNight && episode == nil && sample.metric != .wristTemperature)
             }
         }
     }

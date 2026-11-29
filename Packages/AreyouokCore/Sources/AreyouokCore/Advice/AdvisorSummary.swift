@@ -54,7 +54,8 @@ public enum AdvisorPrompt {
         let json = String(decoding: try encoder.encode(summary), as: UTF8.self)
         return """
         结合体感、场景、相对个人基线的偏差与数据距今分钟数，用简短中文解读。保留本地分数。
-        missing 表示缺失，overnight 表示夜间，stale 表示较旧。缺分时说明数据不足。
+        missing 表示缺失，overnight 表示夜间汇总，daily 表示日级静息心率，stale 表示较旧。缺分时说明数据不足。
+        夜间 HRV 优先 RMSSD，其次 SDNN。二者使用各自的对数基线，正偏离可体现恢复较佳。
         isBuildingBaseline 为 true 表示个人历史不足，偏离度仍在估计中。
         feeling 为 unwell 时必须给出 safetyAlert，提示停止活动、休息、必要时就医，禁止建议继续高强度运动。
         \(SafetyGuardrail.disclaimer)

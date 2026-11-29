@@ -12,7 +12,8 @@ enum Fixture {
         MetricSample(metric, value, at: now.addingTimeInterval(-age), period: night ? .night : .daytime)
     }
     static func history(_ days: Int, metric: Metric = .heartRate, value: Double = 75) -> [MetricSample] {
-        (1...days).map { sample(metric, value, age: 86400 * Double($0)) }
+        let night = ![Metric.heartRate, .hrvSDNN, .restingHeartRate].contains(metric)
+        return (1...days).map { sample(metric, value, age: 86400 * Double($0), night: night) }
     }
     static func baseline(_ history: [MetricSample] = [], days: Int = 14) -> PersonalBaseline {
         PersonalBaselineEngine(windowDays: days).build(history: history, at: now, calendar: calendar)

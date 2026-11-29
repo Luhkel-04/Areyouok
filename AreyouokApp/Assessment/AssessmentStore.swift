@@ -71,23 +71,6 @@ final class AssessmentStore {
         (mockProfile == nil ? history.checks : mockHistory.checks).sorted { $0.date > $1.date }
     }
 
-    func matchingSample(for evidence: MetricEvidence) -> MetricSample? {
-        guard let date = evidence.sampledAt else { return nil }
-        let assessedAt = snapshot.assessedAt
-        let calendar = Calendar.current
-        return data.samples.lazy.filter {
-            guard $0.metric == evidence.metric, $0.sampledAt == date,
-                  Freshness.classify($0, at: assessedAt, calendar: calendar) != .missing else { return false }
-            if evidence.metric == .heartRate || evidence.metric == .hrvSDNN {
-                return ($0.period == .night) == (evidence.dimension == .nightVitals)
-            }
-            return true
-        }.max {
-            if $0.period != $1.period { return $0.period == .daytime }
-            return $0.value < $1.value
-        }
-    }
-
     func updateFreshness() {
         guard lastReadAt != nil else { return }
         // Mock profiles describe an instant so a fixture remains reproducible while inspecting it.

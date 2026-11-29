@@ -44,11 +44,18 @@ enum MockHealthDataSource {
                 data.samples += [
                     MetricSample(.heartRate, (tired ? 77 : 59) + variation, at: night, period: .night),
                     MetricSample(.hrvSDNN, (tired ? 25 : 47) + variation, at: night, period: .night),
-                    MetricSample(.restingHeartRate, (tired ? 82 : 62) + variation, at: night, period: .night),
+                    MetricSample(.restingHeartRate, (tired ? 82 : 62) + variation, at: min(day.addingTimeInterval(8 * 3600), now)),
                     MetricSample(.respiratoryRate, (tired ? 19 : 15.5) + variation / 5, at: night, period: .night),
                     MetricSample(.oxygenPercent, (tired ? 95 : 97.5) + variation / 10, at: night, period: .night),
                     MetricSample(.wristTemperature, (tired ? 36.9 : 36.2) + variation / 25, at: night, period: .night)
                 ]
+                if offset != 0 || profile != .tired {
+                    for index in 0..<4 {
+                        let value = (offset == 0 && profile == .restored ? 54.0 : 40.0) + variation + Double(index)
+                        data.samples.append(MetricSample(.hrvRMSSD, value, at: night.addingTimeInterval(Double(-index * 600)),
+                                                         period: .night, referenceDate: wake))
+                    }
+                }
             }
             let daytime = offset == 0
                 ? now.addingTimeInterval(profile == .stale ? -7 * 3600 : -120)

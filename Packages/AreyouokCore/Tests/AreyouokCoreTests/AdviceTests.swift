@@ -30,10 +30,10 @@ final class AdviceTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
     func testGuardBlocksEveryReturnedTextFieldDespiteHighScore() throws {
-        let snapshot = Fixture.assess([pulse], feeling: .unwell)
+        let snapshot = Fixture.assess([Fixture.sample(.hrvRMSSD, 80, night: true)], feeling: .unwell)
         let unsafe = json.replacingOccurrences(of: "量力而行。", with: "继续高强度运动")
         let result = AdvisorService.resolve(unsafe, for: snapshot)
-        XCTAssertEqual(snapshot.score, 100)
+        XCTAssertEqual(snapshot.level, .peak)
         XCTAssertEqual(result, SafetyGuardrail.alert(for: .unwell))
         XCTAssertEqual(result.cautionLevel, .safetyAlert)
         XCTAssertFalse(try String(decoding: JSONEncoder().encode(result), as: UTF8.self).contains("高强度"))
@@ -116,12 +116,16 @@ final class AdviceTests: XCTestCase {
     func testOutboundSchemaOnlyContainsAllowlistedFieldsAndRelativeTime() throws {
         let check = try XCTUnwrap(QuickCheckSummary(at: Fixture.now.addingTimeInterval(-3700), meanBPM: 75,
                                                     peakBPM: 78, standardDeviationBPM: 1, changeBPM: -1))
-        let summary = AdvisorSummary(Fixture.assess([pulse], feeling: .unwell, check: check))
+        let summary = AdvisorSummary(Fixture.assess([pulse, Fixture.sample(.hrvRMSSD, 53, night: true),
+                                                     Fixture.sample(.hrvSDNN, 13, night: true)],
+                                                    feeling: .unwell, check: check))
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(summary)) as? [String: Any])
         XCTAssertEqual(Set(obj.keys), ["context","feeling","subscores","score","evidence","quickCheck"])
         let evidence = try XCTUnwrap(obj["evidence"] as? [[String: Any]])
         let keys: Set<String> = ["metric","dimension","minutesAgo","freshness","deviation","isBuildingBaseline"]
         XCTAssertEqual(Set(evidence.flatMap(\.keys)), keys)
+        XCTAssertTrue(evidence.contains { $0["metric"] as? String == "hrvRMSSD" })
+        XCTAssertFalse(evidence.contains { $0["metric"] as? String == "hrvSDNN" && $0["dimension"] as? String == "nightVitals" })
         XCTAssertEqual(summary.quickCheck?.minutesAgo, 61)
         XCTAssertEqual(summary.quickCheck?.freshness, .stale)
         let payload = try XCTUnwrap(obj["quickCheck"] as? [String: Any])

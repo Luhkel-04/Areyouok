@@ -209,22 +209,32 @@ struct DashboardView: View {
     }
 
     private func evidenceRow(_ evidence: MetricEvidence) -> some View {
-        let sample = store.matchingSample(for: evidence)
-        let period = sample?.period ?? (evidence.dimension == .daytime ? .daytime : .night)
-        let baseline = store.baseline.entry(for: evidence.metric, period: period)
+        let baseline = evidence.baseline
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(evidence.metric.title)
-                if let sample {
+                if let value = evidence.value {
                     Spacer(minLength: 8)
-                    Text("\(sample.value.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit)")
+                    Text("\(value.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit)")
                         .monospacedDigit()
                 }
             }
             .font(.subheadline.weight(.medium))
+            if evidence.dimension == .nightVitals, evidence.sampleCount > 0 {
+                if evidence.metric == .hrvSDNN, evidence.influence > 0 { Text("本夜无合格 RMSSD，采用 SDNN") }
+                if evidence.metric == .restingHeartRate {
+                    Text("日级中位数 · 共 \(evidence.sampleCount) 个样本")
+                } else {
+                    let window = evidence.estimatedNight ? "估算夜间窗口 · 中位数" : "整夜中位数"
+                    let unit = evidence.metric == .hrvRMSSD ? "个有效片段" : "个样本"
+                    Text("\(window) · 共 \(evidence.sampleCount) \(unit)")
+                }
+            }
+            if evidence.influence > 0 { Text(evidence.impact.title) }
             if let date = evidence.sampledAt {
                 let relative = store.snapshot.assessedAt.timeIntervalSince(date)
-                Text("\(evidence.freshness.title) · \(date.formatted(date: .abbreviated, time: .shortened)) · \(ageLabel(relative))")
+                let status = evidence.freshness == .stale && evidence.influence == 0 ? "已过期" : evidence.freshness.title
+                Text("\(status) · \(date.formatted(date: .abbreviated, time: .shortened)) · \(ageLabel(relative))")
             } else {
                 Text("暂无样本")
             }
@@ -325,9 +335,23 @@ extension Freshness {
         switch self {
         case .realtime: "实时"
         case .recent: "近期"
-        case .stale: "已过期"
+        case .stale: "较早"
         case .overnight: "夜间"
+        case .daily: "日级记录"
         case .missing: "暂无"
+        }
+    }
+}
+
+private extension MetricEvidence.Impact {
+    var title: String {
+        switch self {
+        case .favorable: "恢复偏佳 · 加分"
+        case .neutral: "正常范围内"
+        case .mild: "轻度偏离 · 扣分"
+        case .marked: "明显偏离 · 扣分"
+        case .noBonus: "该方向未计加减分"
+        case .unavailable: "依据不足"
         }
     }
 }
@@ -337,12 +361,13 @@ extension Metric {
         switch self {
         case .sleepMinutes: "睡眠时长"
         case .awakeMinutes: "夜间觉醒"
-        case .restingHeartRate: "静息心率"
+        case .restingHeartRate: "日级静息心率"
         case .respiratoryRate: "呼吸频率"
         case .oxygenPercent: "血氧饱和度"
         case .wristTemperature: "睡眠手腕温度"
         case .heartRate: "心率"
-        case .hrvSDNN: "心率变异性 · SDNN"
+        case .hrvSDNN: "HRV · SDNN"
+        case .hrvRMSSD: "HRV · RMSSD"
         }
     }
 
@@ -353,7 +378,7 @@ extension Metric {
         case .respiratoryRate: "次/分钟"
         case .oxygenPercent: "%"
         case .wristTemperature: "°C"
-        case .hrvSDNN: "毫秒"
+        case .hrvSDNN, .hrvRMSSD: "毫秒"
         }
     }
 }

@@ -1,10 +1,12 @@
 import Foundation
 
-/// Sleep and awake durations use minutes, HR uses bpm, SDNN uses ms,
+/// Sleep and awake durations use minutes, HR uses bpm, HRV uses ms,
 /// respiration uses breaths/min, oxygen uses percent (0...100), temperature uses °C.
 public enum Metric: String, CaseIterable, Codable, Sendable {
     case sleepMinutes, awakeMinutes, restingHeartRate, respiratoryRate, oxygenPercent
-    case wristTemperature, heartRate, hrvSDNN
+    case wristTemperature, heartRate, hrvSDNN, hrvRMSSD
+
+    var isHRV: Bool { self == .hrvSDNN || self == .hrvRMSSD }
 
     func accepts(_ value: Double) -> Bool {
         guard value.isFinite else { return false }
@@ -14,7 +16,7 @@ public enum Metric: String, CaseIterable, Codable, Sendable {
         case .wristTemperature: return (0...60).contains(value)
         case .heartRate, .restingHeartRate: return value > 0 && value <= 350
         case .respiratoryRate: return value > 0 && value <= 150
-        case .hrvSDNN: return value > 0 && value <= 2000
+        case .hrvSDNN, .hrvRMSSD: return value > 0 && value <= 2000
         }
     }
 }
@@ -26,12 +28,18 @@ public struct MetricSample: Sendable {
     public let value: Double
     public let sampledAt: Date
     public let period: SamplePeriod
+    /// Wake date for a known sleep episode, or source date for a daily resting HR record.
+    public let referenceDate: Date?
+    public let estimatedNight: Bool
 
-    public init(_ metric: Metric, _ value: Double, at sampledAt: Date, period: SamplePeriod = .daytime) {
+    public init(_ metric: Metric, _ value: Double, at sampledAt: Date, period: SamplePeriod = .daytime,
+                referenceDate: Date? = nil, estimatedNight: Bool = false) {
         self.metric = metric
         self.value = value
         self.sampledAt = sampledAt
         self.period = period
+        self.referenceDate = referenceDate
+        self.estimatedNight = estimatedNight
     }
 }
 

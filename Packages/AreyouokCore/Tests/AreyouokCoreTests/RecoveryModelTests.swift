@@ -1,0 +1,169 @@
+import XCTest
+@testable import AreyouokCore
+
+final class RecoveryModelTests: XCTestCase {
+    func testFiveReplayScenarios() throws {
+        let expected = [(84.0, 84.0, 84.0, 84), (92.857, 90.438, 87.279, 90), (84, 84, 84, 84),
+                        (28.360, 66.532, 58.097, 51), (49.226, 23.587, 34.843, 36)]
+        for ((name, scenario), (sleep, night, day, score)) in zip(ScenarioNight.cases, expected) {
+            let snapshot = scenario.assess()
+            XCTAssertEqual(try XCTUnwrap(snapshot.subscores[.sleep]), sleep, accuracy: 0.001, name)
+            XCTAssertEqual(try XCTUnwrap(snapshot.subscores[.nightVitals]), night, accuracy: 0.001, name)
+            XCTAssertEqual(try XCTUnwrap(snapshot.subscores[.daytime]), day, accuracy: 0.001, name)
+            XCTAssertEqual(snapshot.score, score, name)
+        }
+    }
+
+    func testNormalNightsWithSeededNoiseRemainInRange() throws {
+        var seed: UInt64 = 1729
+        func jitter() -> Double {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Double(seed >> 11) / 9_007_199_254_740_992 * 1.6 - 0.8
+        }
+        // Build relative to the fixture's reference day, with the same calendar used to score it.
+        let baseline = PersonalBaselineEngine().build(history: (1...14).flatMap { ScenarioNight().samples(daysAgo: $0) },
+                                                       at: ScenarioNight.now, calendar: ScenarioNight.calendar)
+        for _ in 0..<256 {
+            let night = ScenarioNight(sleep: 450 + 30 * jitter(), awake: 25 + 7.5 * jitter(),
+                rmssd: 40 * exp(0.18 * jitter()), sdnn: 50 * exp(0.15 * jitter()),
+                heart: 60 + 7.5 * jitter(), resting: 62 + 4 * jitter(), respiration: 16 + jitter(),
+                temperature: 36.2 + 0.125 * jitter(), oxygen: 97 + 0.75 * jitter(),
+                dayHeart: 75 + 7.5 * jitter(), daySDNN: 45 * exp(0.15 * jitter()))
+            let snap = LocalVitalityEngine.assess(.init(samples: night.samples()), baseline: baseline,
+                                                  at: ScenarioNight.now, calendar: ScenarioNight.calendar)
+            XCTAssertTrue((75...90).contains(try XCTUnwrap(snap.score)))
+            XCTAssertTrue((75...90).contains(try XCTUnwrap(snap.subscores[.nightVitals])))
+        }
+    }
+
+    func testIsolatedHighHRVAndLastBeatNoise() throws {
+        let baseline = ScenarioNight().assess()
+        let high = ScenarioNight(rmssd: 40 * exp(0.27)).assess()
+        XCTAssertEqual(high.score, 86)
+        XCTAssertEqual(try XCTUnwrap(high.subscores[.nightVitals]) - XCTUnwrap(baseline.subscores[.nightVitals]), 4.47, accuracy: 0.01)
+        XCTAssertEqual(high.evidence.first { $0.metric == .hrvRMSSD }?.impact, .favorable)
+        XCTAssertFalse(high.keyDrivers.contains { $0.metric == .hrvRMSSD })
+        let spiky = ScenarioNight(lastPulse: 105, sparse: true).assess()
+        XCTAssertEqual(spiky.subscores, ScenarioNight(sparse: true).assess().subscores)
+        let heart = try XCTUnwrap(spiky.evidence.first { $0.metric == .heartRate && $0.dimension == .nightVitals })
+        XCTAssertEqual(heart.value, 60)
+        XCTAssertEqual(heart.sampleCount, 5)
+        XCTAssertEqual(heart.sampledAt, ScenarioNight.now.addingTimeInterval(-11 * 3600))
+    }
+
+    func testLogSymmetryEvenNightMedianAndSeparateBaselines() throws {
+        let history = (1...8).flatMap { day in
+            [Fixture.sample(.hrvSDNN, 90, age: Double(day) * 86400),
+             Fixture.sample(.hrvSDNN, 50, age: Double(day) * 86400, night: true),
+             Fixture.sample(.hrvRMSSD, 20, age: Double(day) * 86400, night: true),
+             Fixture.sample(.hrvRMSSD, 80, age: Double(day) * 86400 + 7200, night: true),
+             Fixture.sample(.hrvRMSSD, 800, age: Double(day) * 86400)]
+        }
+        let base = Fixture.baseline(history)
+        XCTAssertEqual(try XCTUnwrap(base.entry(for: .hrvRMSSD, period: .night).center), 40, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(base.entry(for: .hrvSDNN, period: .night).center), 50, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(base.entry(for: .hrvSDNN).center), 90, accuracy: 1e-9)
+        XCTAssertEqual(base.entry(for: .hrvRMSSD).days, 0)
+        for (metric, center) in [(Metric.hrvRMSSD, 40.0), (.hrvSDNN, 50)] {
+            let up = try XCTUnwrap(base.deviation(for: metric, value: center * 1.25, period: .night))
+            let down = try XCTUnwrap(base.deviation(for: metric, value: center / 1.25, period: .night))
+            XCTAssertEqual(up, -down, accuracy: 1e-10)
+        }
+        let snap = Fixture.assess([Fixture.sample(.hrvRMSSD, 20, age: 90, night: true),
+                                   Fixture.sample(.hrvRMSSD, 80, night: true)], history: history)
+        XCTAssertEqual(try XCTUnwrap(snap.evidence.first { $0.metric == .hrvRMSSD }?.value), 40, accuracy: 1e-9)
+        XCTAssertEqual(snap.score, 84)
+    }
+
+    func testLogDomainMADUsesOneValuePerNight() throws {
+        let history = [20.0, 20, 40, 80, 80].enumerated().flatMap { index, value in
+            Array(repeating: Fixture.sample(.hrvRMSSD, value, age: Double(index + 1) * 86400, night: true),
+                  count: index == 0 ? 25 : 1)
+        }
+        let entry = Fixture.baseline(history).entry(for: .hrvRMSSD, period: .night)
+        XCTAssertEqual(try XCTUnwrap(entry.center), 40, accuracy: 1e-9)
+        XCTAssertEqual(entry.scale, log(2) * 1.4826, accuracy: 1e-9)
+        XCTAssertEqual(entry.days, 5)
+    }
+
+    func testSameRelativeHRVSmoothlySubstitutesWithoutDoubleCounting() throws {
+        let rm = Fixture.sample(.hrvRMSSD, 40 * exp(0.36 * 1.5), night: true)
+        let sd = Fixture.sample(.hrvSDNN, 45 * exp(0.30 * 1.5), night: true)
+        let low = Fixture.sample(.hrvSDNN, 7, night: true)
+        let pulse = Fixture.sample(.heartRate, 75, night: true)
+        let both = Fixture.assess([rm, low, pulse])
+        XCTAssertEqual(both.subscores, Fixture.assess([rm, pulse]).subscores)
+        XCTAssertEqual(both.score, Fixture.assess([sd, pulse]).score)
+        XCTAssertFalse(both.evidence.contains { $0.dimension == .nightVitals && $0.metric == .hrvSDNN })
+        let invalid = Fixture.sample(.hrvRMSSD, 0, night: true)
+        let old = Fixture.sample(.hrvRMSSD, 80, age: 90000, night: true)
+        let fallback = Fixture.assess([invalid, old, sd, pulse])
+        XCTAssertEqual(fallback.score, both.score)
+        XCTAssertEqual(fallback.evidence.first { $0.dimension == .nightVitals && $0.metric.isHRV }?.metric, .hrvSDNN)
+    }
+
+    func testCrossMidnightSameWakeDayAndScoredNightExcludedFromHistory() throws {
+        let day = Fixture.calendar.startOfDay(for: Fixture.now)
+        let before = MetricSample(.heartRate, 40, at: day.addingTimeInterval(-3600), period: .night)
+        let after = MetricSample(.heartRate, 80, at: day.addingTimeInterval(3600), period: .night)
+        let prior = (1...5).map { Fixture.sample(.heartRate, 60, age: Double($0) * 86400, night: true) }
+        let snap = Fixture.assess([before, after] + prior, history: prior + [before, after])
+        let heart = try XCTUnwrap(snap.evidence.first { $0.metric == .heartRate && $0.dimension == .nightVitals })
+        XCTAssertEqual(heart.baselineDays, 5)
+        XCTAssertEqual(heart.value, 60)
+        XCTAssertEqual(heart.sampleCount, 2)
+        XCTAssertEqual(heart.deviation, 0)
+    }
+
+    func testDaytimeVitalsCannotEnterNightBaselineOrScore() throws {
+        let history = Fixture.history(5, metric: .respiratoryRate, value: 16) +
+            (1...10).map { Fixture.sample(.respiratoryRate, 30, age: Double($0) * 86400) }
+        let readings = [Fixture.sample(.respiratoryRate, 40), Fixture.sample(.respiratoryRate, 16, night: true)]
+        let snap = Fixture.assess(readings, history: history)
+        let respiratory = try XCTUnwrap(snap.evidence.first { $0.metric == .respiratoryRate })
+        XCTAssertEqual(respiratory.baselineDays, 5)
+        XCTAssertEqual(respiratory.baseline.center, 16)
+        XCTAssertEqual(respiratory.value, 16)
+        XCTAssertEqual(respiratory.sampleCount, 1)
+        XCTAssertEqual(snap.score, 84)
+    }
+
+    func testDailyRestingUsesSourceDayAndExcludesItFromBaseline() throws {
+        func at(_ hours: Double, _ value: Double) -> MetricSample {
+            Fixture.sample(.restingHeartRate, value, age: hours * 3600)
+        }
+        let prior = (2...7).map { at(Double(24 * $0), 65) }
+        let sameDay = Fixture.assess([at(8, 65)])
+        XCTAssertEqual(sameDay.subscores[.nightVitals], 84)
+        XCTAssertEqual(sameDay.evidence.first { $0.metric == .restingHeartRate }?.freshness, .daily)
+        let recent = at(30, 80)
+        let all = prior + [recent]
+        let snap = Fixture.assess(all, history: all)
+        let resting = try XCTUnwrap(snap.evidence.first { $0.metric == .restingHeartRate })
+        XCTAssertEqual(resting.baselineDays, 6)
+        XCTAssertEqual(resting.baseline.center, 65)
+        XCTAssertEqual(resting.influence, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(resting.sampledAt, recent.sampledAt)
+        XCTAssertNil(Fixture.assess([at(36, 65)]).score)
+        let midnight = Fixture.calendar.startOfDay(for: Fixture.now)
+        let daily = MetricSample(.restingHeartRate, 70, at: midnight, referenceDate: midnight.addingTimeInterval(-86400))
+        let preferred = Fixture.assess([daily, at(8, 72)], history: prior + [daily])
+        let selected = try XCTUnwrap(preferred.evidence.first { $0.metric == .restingHeartRate })
+        XCTAssertEqual(selected.value, 72)
+        XCTAssertEqual(selected.sampleCount, 1)
+    }
+
+    func testAbsoluteOxygenPenaltyRequiresRepeatedLowReadings() throws {
+        let history = Fixture.history(5, metric: .oxygenPercent, value: 90)
+        let samples = (0..<3).map { Fixture.sample(.oxygenPercent, 90, age: Double(60 * $0), night: true) }
+        XCTAssertEqual(Fixture.assess(Array(samples.prefix(2)), history: history).score, 84)
+        XCTAssertEqual(Fixture.assess(samples, history: history).score, 67)
+    }
+
+    func testRewardLimitsForSleepAndLowPulse() {
+        func sleep(_ duration: Double) -> Int? { Fixture.assess([Fixture.sample(.sleepMinutes, duration, night: true)]).score }
+        XCTAssertEqual(sleep(540), sleep(650))
+        XCTAssertEqual(Fixture.assess([Fixture.sample(.restingHeartRate, 41)]).score, 84)
+        XCTAssertGreaterThan(Fixture.assess([Fixture.sample(.restingHeartRate, 53)]).score!, 84)
+    }
+}

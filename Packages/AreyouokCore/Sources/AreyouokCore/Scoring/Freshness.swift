@@ -1,17 +1,15 @@
 import Foundation
 
 public enum Freshness: String, Codable, Sendable {
-    case realtime, recent, stale, overnight, missing
+    case realtime, recent, stale, overnight, daily, missing
 
     public static func classify(_ sample: MetricSample?, at now: Date, calendar: Calendar) -> Self {
         guard let sample, sample.metric.accepts(sample.value), sample.sampledAt <= now else { return .missing }
+        if sample.metric == .restingHeartRate {
+            return dailyWeight(sample, at: now, calendar: calendar) > 0 ? .daily : .stale
+        }
         if sample.period == .night {
-            let today = calendar.startOfDay(for: now)
-            // Night samples carry their measurement or sleep-episode end time.
-            if let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
-               let evening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: yesterday),
-               sample.sampledAt >= evening { return .overnight }
-            return .stale
+            return sample.referenceDay(in: calendar) == calendar.startOfDay(for: now) ? .overnight : .stale
         }
         switch now.timeIntervalSince(sample.sampledAt) {
         case ...300: return .realtime
@@ -26,5 +24,14 @@ public enum Freshness: String, Codable, Sendable {
         if age <= 300 { return 1 }
         if age <= 3600 { return 1 - 0.4 * (age - 300) / 3300 }
         return max(0, 0.6 * (21600 - age) / 18000)
+    }
+
+    static func dailyWeight(_ sample: MetricSample, at now: Date, calendar: Calendar) -> Double {
+        let today = calendar.startOfDay(for: now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today)!
+        let day = sample.referenceDay(in: calendar)
+        let hours = now.timeIntervalSince(sample.sampledAt) / 3600
+        guard (yesterday...today).contains(day), hours >= 0 else { return 0 }
+        return min(1, max(0, (36 - hours) / 12))
     }
 }

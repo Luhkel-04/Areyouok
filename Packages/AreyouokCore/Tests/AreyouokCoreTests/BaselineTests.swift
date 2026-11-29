@@ -7,9 +7,9 @@ final class BaselineTests: XCTestCase {
             let day = Fixture.history(5, metric: metric, value: 85)
             let night = (1...5).map { Fixture.sample(metric, 55, age: Double($0) * 86400, night: true) }
             let baseline = Fixture.baseline(day + day + night)
-            XCTAssertEqual(baseline.entry(for: metric).center, 85)
-            XCTAssertEqual(baseline.entry(for: metric, period: .night).center, 55)
-            XCTAssertEqual(baseline.deviation(for: metric, value: 55, period: .night), 0)
+            XCTAssertEqual(baseline.entry(for: metric).center!, 85, accuracy: 1e-10)
+            XCTAssertEqual(baseline.entry(for: metric, period: .night).center!, 55, accuracy: 1e-10)
+            XCTAssertEqual(baseline.deviation(for: metric, value: 55, period: .night)!, 0, accuracy: 1e-10)
         }
     }
     func testDailyMedianResistsUnevenSamplingAndOutlierDay() throws {

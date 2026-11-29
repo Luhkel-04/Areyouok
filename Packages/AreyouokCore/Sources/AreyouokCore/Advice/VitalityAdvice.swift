@@ -30,8 +30,8 @@ public enum LocalAdvisor {
         let supported = snapshot.evidence.filter { $0.influence > 0 }
         let note: String
         if supported.isEmpty { note = "数据不足，暂时无法估分。" }
-        else if supported.allSatisfy({ $0.freshness == .overnight || $0.freshness == .stale }) {
-            note = "依据昨夜或较早的样本，当前状态仍需结合体感。"
+        else if supported.allSatisfy({ [.overnight, .daily, .stale].contains($0.freshness) }) {
+            note = "依据昨夜、日级或较早的样本，当前状态仍需结合体感。"
         } else if snapshot.subscores.count < 3 { note = "部分维度缺失，已按可用样本估分。" }
         else { note = "结果依据本次可用样本。" }
         return .init(headline: snapshot.score == nil ? "数据不足" : headline, summary: note,
@@ -50,7 +50,8 @@ private extension Metric {
         case .oxygenPercent: return "血氧"
         case .wristTemperature: return "睡眠手腕温度"
         case .heartRate: return "心率"
-        case .hrvSDNN: return "心率变异性"
+        case .hrvSDNN: return "HRV · SDNN"
+        case .hrvRMSSD: return "HRV · RMSSD"
         }
     }
 }
