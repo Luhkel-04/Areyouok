@@ -6,12 +6,10 @@ extension Metric {
 }
 
 extension MetricSample {
-    func referenceDay(in calendar: Calendar) -> Date {
+    func referenceDay(in calendar: Calendar, sleepSchedule: SleepSchedule? = nil) -> Date {
         if let referenceDate { return calendar.startOfDay(for: referenceDate) }
-        let day = calendar.startOfDay(for: sampledAt)
-        guard period == .night, metric != .restingHeartRate, calendar.component(.hour, from: sampledAt) >= 18
-        else { return day }
-        return calendar.date(byAdding: .day, value: 1, to: day) ?? day
+        guard period == .night, metric != .restingHeartRate else { return calendar.startOfDay(for: sampledAt) }
+        return SleepSchedule.nightReferenceDay(for: sampledAt, in: calendar, schedule: sleepSchedule)
     }
 
     var eligible: Bool {
@@ -35,7 +33,18 @@ func median(_ values: [Double]) -> Double {
     return sorted.count.isMultiple(of: 2) ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
 }
 
-/// Both callers group by series and reference day first. Even HRV medians are taken in log space.
-func modeledMedian(_ samples: [MetricSample]) -> Double {
-    median(samples.map { $0.metric.modeled($0.value) })
+/// Absolute time keeps five-minute slots distinct even when local clocks repeat an hour.
+public func hrvWindow(containing date: Date) -> Int {
+    Int(floor(date.timeIntervalSinceReferenceDate / 300))
+}
+
+/// Both callers group by series and reference day first. An occupied HRV slot gets one vote.
+func modeledSummary(_ samples: [MetricSample]) -> (value: Double, windows: Int)? {
+    guard let first = samples.first else { return nil }
+    if first.metric.isHRV, first.period == .night {
+        let slots = Dictionary(grouping: samples) { hrvWindow(containing: $0.sampledAt) }
+        let centers = slots.values.map { median($0.map { log($0.value) }) }
+        return (median(centers), slots.count)
+    }
+    return (median(samples.map { first.metric.modeled($0.value) }), 0)
 }

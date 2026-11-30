@@ -5,10 +5,27 @@ struct HealthData: Sendable {
     var samples: [MetricSample] = []
     var sleep: [SleepEpisode] = []
     var failedMetrics: Set<Metric> = []
+    var readings: HealthReadings?
+    var derivedRMSSD: [MetricSample] = []
 
     func latestSleep(at date: Date) -> SleepEpisode? {
         sleep.last { $0.interval.end <= date }
     }
+
+    mutating func reclassify(calendar: Calendar, schedule: SleepSchedule?) {
+        guard let readings else { return }
+        let oldWindows = Dictionary(uniqueKeysWithValues: sleep.map { ($0.interval.end, $0.hrvWindows) })
+        sleep = HealthSampleProcessing.sleepEpisodes(from: readings.sleep, calendar: calendar, schedule: schedule)
+        let unchanged = Set(sleep.filter { oldWindows[$0.interval.end] == $0.hrvWindows }.map(\.interval.end))
+        derivedRMSSD = derivedRMSSD.filter { !$0.estimatedNight && $0.referenceDate.map(unchanged.contains) == true }
+        samples = HealthSampleProcessing.classify(readings.quantities, sleep: sleep, calendar: calendar, schedule: schedule)
+        samples += sleep.flatMap(\.samples) + derivedRMSSD
+    }
+}
+
+struct HealthReadings: Sendable {
+    let quantities: [MetricSample]
+    let sleep: [HealthSampleProcessing.SleepRecord]
 }
 
 struct SleepEpisode: Sendable {
@@ -17,6 +34,9 @@ struct SleepEpisode: Sendable {
     let awakeMinutes: Double?
     let stages: SleepStages?
     var asleepIntervals: [DateInterval]? = nil
+    var hrvIntervals: [DateInterval]? = nil
+
+    var hrvWindows: [DateInterval] { hrvIntervals ?? asleepIntervals ?? [interval] }
 
     var samples: [MetricSample] {
         var result = [MetricSample(.sleepMinutes, asleepMinutes, at: interval.end, period: .night, referenceDate: interval.end)]
@@ -28,6 +48,12 @@ struct SleepEpisode: Sendable {
 }
 
 enum HealthSampleProcessing {
+    struct HRVWindow {
+        let interval: DateInterval
+        let wake: Date
+        var estimated = false
+    }
+
     enum SleepKind: Hashable, Sendable {
         case asleep, core, deep, rem, awake
 
@@ -40,7 +66,8 @@ enum HealthSampleProcessing {
         let source: String
     }
 
-    static func sleepEpisodes(from records: [SleepRecord], calendar: Calendar) -> [SleepEpisode] {
+    static func sleepEpisodes(from records: [SleepRecord], calendar: Calendar,
+                              schedule: SleepSchedule? = nil) -> [SleepEpisode] {
         let intervals = union(records.filter { $0.kind != .awake }.map(\.interval))
         var sessions: [[DateInterval]] = []
         for interval in intervals {
@@ -51,12 +78,10 @@ enum HealthSampleProcessing {
             }
         }
         let candidates = sessions.compactMap { session -> SleepEpisode? in
-            guard let first = session.first, let last = session.last,
-                  let evening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: first.start),
-                  let morning = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: first.start),
-                  first.start >= evening || first.start < morning else { return nil }
+            guard let first = session.first, let last = session.last else { return nil }
             let span = DateInterval(start: first.start, end: last.end)
-            guard span.duration <= 24 * 3600 else { return nil }
+            let startHour = calendar.component(.hour, from: span.start)
+            guard span.duration <= 24 * 3600, schedule != nil || startHour >= 18 || startHour < 10 else { return nil }
             let matching = records.compactMap { record -> SleepRecord? in
                 guard let clipped = overlap(record.interval, span) else { return nil }
                 return SleepRecord(interval: clipped, kind: record.kind, source: record.source)
@@ -73,7 +98,8 @@ enum HealthSampleProcessing {
             let stages = detailedSource.flatMap { detailed[$0] }.flatMap(stageMinutes)
             return SleepEpisode(interval: interval, asleepMinutes: duration(asleep) / 60,
                                 awakeMinutes: stages != nil || !awake.isEmpty ? max(0, awakeTime / 60) : nil,
-                                stages: stages, asleepIntervals: asleep)
+                                stages: stages, asleepIntervals: asleep,
+                                hrvIntervals: hrvIntervals(in: interval, awake: awakeIntervals))
         }
         let byNight = Dictionary(grouping: candidates) { calendar.startOfDay(for: $0.interval.end) }
         let selected = byNight.values.compactMap { episodes in episodes.max(by: shorterEpisode) }
@@ -85,23 +111,51 @@ enum HealthSampleProcessing {
         return lhs.asleepMinutes < rhs.asleepMinutes
     }
 
+    // Unlabeled time inside the selected sleep episode can contain valid HRV measurements.
+    // Explicit wake intervals win even when an unspecified asleep record overlaps them.
+    private static func hrvIntervals(in span: DateInterval, awake: [DateInterval]) -> [DateInterval] {
+        var result: [DateInterval] = []
+        var start = span.start
+        for gap in awake {
+            if start < gap.start { result.append(.init(start: start, end: gap.start)) }
+            start = gap.end
+        }
+        if start < span.end { result.append(.init(start: start, end: span.end)) }
+        return result
+    }
+
     private static func preferredSource(_ sources: [String: [SleepRecord]]) -> String? {
         let coverage = sources.mapValues { records in duration(union(records.map(\.interval))) }
         return coverage.keys.sorted().max { coverage[$0, default: 0] < coverage[$1, default: 0] }
     }
 
-    static func classify(_ samples: [MetricSample], sleep: [SleepEpisode], calendar: Calendar) -> [MetricSample] {
+    static func classify(_ samples: [MetricSample], sleep: [SleepEpisode], calendar: Calendar,
+                         schedule: SleepSchedule? = nil) -> [MetricSample] {
         let nights = Dictionary(grouping: sleep) { calendar.startOfDay(for: $0.interval.end) }
+        var estimates: [Date: DateInterval] = [:]
         return samples.compactMap { sample in
             if sample.metric == .restingHeartRate { return sample }
-            let searchDay = nightDate(for: sample.sampledAt, calendar: calendar)
+            let searchDay = SleepSchedule.nightReferenceDay(for: sample.sampledAt, in: calendar, schedule: schedule)
             let expected = nights[searchDay]?.first
             let episode = expected?.interval.contains(sample.sampledAt) == true ? expected
                 : sleep.first { $0.interval.contains(sample.sampledAt) } ?? expected
-            let isNight = episode.map { ($0.asleepIntervals ?? [$0.interval]).contains { $0.contains(sample.sampledAt) } }
-                ?? (calendar.component(.hour, from: sample.sampledAt) < 6)
+            let isHRV = sample.metric == .hrvRMSSD || sample.metric == .hrvSDNN
+            let isNight = episode.map { episode in
+                if !isHRV { return (episode.asleepIntervals ?? [episode.interval]).contains { $0.contains(sample.sampledAt) } }
+                return episode.hrvWindows.contains { window in
+                    window.start <= sample.sampledAt && (sample.sampledAt < window.end ||
+                        (sample.sampledAt == episode.interval.end && window.end == episode.interval.end))
+                }
+            } ?? {
+                guard let window = estimates[searchDay] ?? estimatedWindow(on: searchDay, calendar: calendar, schedule: schedule)
+                else { return false }
+                estimates[searchDay] = window
+                return window.start <= sample.sampledAt && sample.sampledAt < window.end
+            }()
             switch sample.metric {
             case .respiratoryRate where !isNight, .oxygenPercent where !isNight:
+                return nil
+            case .hrvRMSSD where !isNight:
                 return nil
             default:
                 return MetricSample(sample.metric, sample.value, at: sample.sampledAt,
@@ -112,10 +166,34 @@ enum HealthSampleProcessing {
         }
     }
 
-    private static func nightDate(for date: Date, calendar: Calendar) -> Date {
-        let day = calendar.startOfDay(for: date)
-        guard calendar.component(.hour, from: date) >= 18 else { return day }
-        return calendar.date(byAdding: .day, value: 1, to: day) ?? day
+    static func hrvWindows(sleep: [SleepEpisode], from start: Date, through end: Date,
+                           calendar: Calendar, schedule: SleepSchedule?) -> [HRVWindow] {
+        var windows = sleep.flatMap { episode in
+            episode.hrvWindows.map { HRVWindow(interval: $0, wake: episode.interval.end) }
+        }
+        let recorded = Set(sleep.map { calendar.startOfDay(for: $0.interval.end) })
+        let recordedSpans = union(sleep.map(\.interval))
+        let last = SleepSchedule.nightReferenceDay(for: end, in: calendar, schedule: schedule)
+        var day = calendar.startOfDay(for: start)
+        let querySpan = DateInterval(start: start, end: end)
+        while day <= last {
+            if !recorded.contains(day), let estimate = estimatedWindow(on: day, calendar: calendar, schedule: schedule),
+               let clipped = overlap(querySpan, estimate) {
+                let occupied = recordedSpans.compactMap { overlap($0, clipped) }
+                windows += hrvIntervals(in: clipped, awake: occupied).map {
+                    HRVWindow(interval: $0, wake: day, estimated: true)
+                }
+            }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day), next > day else { break }
+            day = next
+        }
+        return windows
+    }
+
+    private static func estimatedWindow(on day: Date, calendar: Calendar, schedule: SleepSchedule?) -> DateInterval? {
+        if let schedule { return schedule.estimatedNightWindow(forWakeDay: day, in: calendar) }
+        guard let end = calendar.date(bySettingHour: 6, minute: 0, second: 0, of: day), end > day else { return nil }
+        return DateInterval(start: day, end: end)
     }
 
     private static func stageMinutes(_ records: [SleepRecord]) -> SleepStages? {

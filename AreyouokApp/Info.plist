@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>NSHealthShareUsageDescription</key>
-    <string>Areyouok 读取睡眠、心率和生命体征，在本机比较个人基线并计算活力分。</string>
+    <string>Areyouok 在本机使用睡眠、心率和生命体征计算活力分，可用出生日期推算年龄段，并结合生理性别选择参考值。</string>
     <key>UIBackgroundModes</key>
     <array>
         <string>fetch</string>

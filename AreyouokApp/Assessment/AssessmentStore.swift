@@ -14,6 +14,18 @@ final class AssessmentStore {
         case local(String?), loading, remote
     }
 
+    struct ProfilePreferences: Codable, Equatable {
+        var ageBand: AgeBand?
+        var isOlderAdult = false
+        var sex: BiologicalSex?
+        var sleepSchedule: SleepSchedule?
+
+        func profile(using health: UserProfile) -> UserProfile {
+            UserProfile(ageBand: ageBand ?? health.ageBand, sex: sex ?? health.sex, sleepSchedule: sleepSchedule,
+                        isOlderAdult: ageBand == nil ? health.isOlderAdult : isOlderAdult)
+        }
+    }
+
     private(set) var snapshot: VitalitySnapshot
     private(set) var baseline: PersonalBaseline
     private(set) var sleep: SleepEpisode?
@@ -21,6 +33,8 @@ final class AssessmentStore {
     private(set) var lastReadAt: Date?
     private(set) var adviceStatus: AdviceStatus = .local(nil)
     private(set) var settings: AdvisorSettings
+    private(set) var profilePreferences: ProfilePreferences
+    private(set) var userProfile: UserProfile
     private(set) var mockProfile: MockProfile?
     private(set) var backgroundDelivery: Bool?
     private(set) var failedMetrics: Set<Metric> = []
@@ -34,6 +48,7 @@ final class AssessmentStore {
     @ObservationIgnored private let health = HealthKitDataSource()
     @ObservationIgnored private let historyFile = AssessmentHistoryStore()
     @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private var healthProfile = UserProfile.default
     @ObservationIgnored private var historyLoaded = false
     @ObservationIgnored private var historyNeedsSave = false
     @ObservationIgnored private var data = HealthData()
@@ -50,9 +65,14 @@ final class AssessmentStore {
     init() {
         let now = Date()
         let calendar = Calendar.current
-        let baseline = PersonalBaselineEngine().build(history: [], at: now, calendar: calendar)
+        let preferences = UserDefaults.standard.data(forKey: "profilePreferences")
+            .flatMap { try? JSONDecoder().decode(ProfilePreferences.self, from: $0) } ?? ProfilePreferences()
+        let profile = preferences.profile(using: .default)
+        profilePreferences = preferences
+        userProfile = profile
+        let baseline = PersonalBaselineEngine().build(history: [], profile: profile, at: now, calendar: calendar)
         self.baseline = baseline
-        snapshot = LocalVitalityEngine.assess(AssessmentInput(), baseline: baseline, at: now, calendar: calendar)
+        snapshot = LocalVitalityEngine.assess(AssessmentInput(), baseline: baseline, profile: profile, at: now, calendar: calendar)
         settings = UserDefaults.standard.data(forKey: "advisorSettings")
             .flatMap { try? JSONDecoder().decode(AdvisorSettings.self, from: $0) } ?? AdvisorSettings()
         mockProfile = UserDefaults.standard.string(forKey: "mockProfile").flatMap(MockProfile.init(rawValue:))
@@ -141,6 +161,31 @@ final class AssessmentStore {
         await refreshForeground()
     }
 
+    func updateProfile(_ preferences: ProfilePreferences) {
+        guard preferences != profilePreferences,
+              let encoded = try? JSONEncoder().encode(preferences) else { return }
+        defaults.set(encoded, forKey: "profilePreferences")
+        let scheduleChanged = preferences.sleepSchedule != profilePreferences.sleepSchedule
+        profilePreferences = preferences
+        userProfile = preferences.profile(using: healthProfile)
+        let now = mockProfile == nil ? Date() : snapshot.assessedAt
+        let calendar = Calendar.current
+        if scheduleChanged && mockProfile == nil {
+            healthTask?.cancel()
+            healthTask = nil
+            healthTaskID = UUID()
+            data.reclassify(calendar: calendar, schedule: userProfile.sleepSchedule)
+        }
+        cancelSelfCheck()
+        cancelAdvice()
+        baselineDay = nil
+        updateAssessment(context: snapshot.context, feeling: snapshot.feeling, at: now, calendar: calendar)
+        updateTrend(at: now, calendar: calendar)
+        if scheduleChanged && canRefreshInBackground {
+            Task { [weak self] in _ = await self?.refreshLocal() }
+        }
+    }
+
     func reportUnwell() {
         cancelSelfCheck()
         cancelAdvice()
@@ -212,6 +257,7 @@ final class AssessmentStore {
     }
 
     private func loadAndAssess(id: UUID) async -> Bool {
+        guard healthTaskID == id, !Task.isCancelled else { return false }
         let now = Date()
         let calendar = Calendar.current
         let result: HealthData
@@ -230,8 +276,16 @@ final class AssessmentStore {
                 return false
             }
             if lastReadAt == nil { healthStatus = .reading }
+            healthProfile = health.readProfile(at: now, calendar: calendar)
+            let profile = profilePreferences.profile(using: healthProfile)
+            if profile != userProfile {
+                userProfile = profile
+                baselineDay = nil
+                cancelAdvice()
+                updateAssessment(context: snapshot.context, feeling: snapshot.feeling, at: now, calendar: calendar)
+            }
             do {
-                result = try await health.load(at: now, calendar: calendar)
+                result = try await health.load(at: now, calendar: calendar, schedule: profile.sleepSchedule)
             } catch {
                 guard healthTaskID == id, !Task.isCancelled else { return false }
                 healthStatus = (error as? HealthReadError) == .protectedData ? .protectedData : .failed
@@ -246,6 +300,11 @@ final class AssessmentStore {
         failedMetrics = result.failedMetrics
         healthStatus = .ready
         updateAssessment(context: snapshot.context, feeling: snapshot.feeling, at: now, calendar: calendar)
+        updateTrend(at: now, calendar: calendar)
+        return true
+    }
+
+    private func updateTrend(at now: Date, calendar: Calendar) {
         if mockProfile != nil {
             updateMockTrend(at: now, calendar: calendar)
         } else {
@@ -255,20 +314,19 @@ final class AssessmentStore {
             }
             if historyNeedsSave { saveHistory(at: now) }
         }
-        return true
     }
 
     private func updateAssessment(context: ActivityContext, feeling: Feeling,
                                   at now: Date = Date(), calendar: Calendar = .current) {
         let day = calendar.startOfDay(for: now)
         if baselineDay != day {
-            baseline = PersonalBaselineEngine().build(history: data.samples, at: now, calendar: calendar)
+            baseline = PersonalBaselineEngine().build(history: data.samples, profile: userProfile, at: now, calendar: calendar)
             baselineDay = day
         }
         let sleep = data.latestSleep(at: now)
         let updated = LocalVitalityEngine.assess(
             AssessmentInput(samples: data.samples, sleepStages: sleep?.stages, context: context, feeling: feeling),
-            baseline: baseline, at: now, calendar: calendar
+            baseline: baseline, profile: userProfile, at: now, calendar: calendar
         )
         if let advisedSnapshot, !canApplyAdvice(from: advisedSnapshot, to: updated) { cancelAdvice() }
         self.sleep = sleep
@@ -426,9 +484,10 @@ final class AssessmentStore {
             guard let date = calendar.date(byAdding: .day, value: -index, to: today),
                   let afternoon = calendar.date(bySettingHour: 15, minute: 0, second: 0, of: date) else { return nil }
             let sampledAt = index == 0 ? now : afternoon
-            let baseline = PersonalBaselineEngine().build(history: data.samples, at: sampledAt, calendar: calendar)
+            let baseline = PersonalBaselineEngine().build(history: data.samples, profile: userProfile,
+                                                           at: sampledAt, calendar: calendar)
             let result = LocalVitalityEngine.assess(AssessmentInput(samples: data.samples), baseline: baseline,
-                                                    at: sampledAt, calendar: calendar)
+                                                    profile: userProfile, at: sampledAt, calendar: calendar)
             return result.score.map { DailyAssessment(date: sampledAt, score: $0) }
         }
     }

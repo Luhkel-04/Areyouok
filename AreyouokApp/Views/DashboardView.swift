@@ -221,13 +221,15 @@ struct DashboardView: View {
             }
             .font(.subheadline.weight(.medium))
             if evidence.dimension == .nightVitals, evidence.sampleCount > 0 {
-                if evidence.metric == .hrvSDNN, evidence.influence > 0 { Text("本夜无合格 RMSSD，采用 SDNN") }
+                if evidence.metric == .hrvSDNN, evidence.influence > 0 { Text("本夜未读到可用 RMSSD，采用 SDNN") }
                 if evidence.metric == .restingHeartRate {
                     Text("日级中位数 · 共 \(evidence.sampleCount) 个样本")
+                } else if evidence.hrvWindowCount > 0 {
+                    let window = evidence.estimatedNight ? "估算夜间窗口" : "整夜对数中位数"
+                    Text("\(window) · \(evidence.sampleCount) 个读数 · \(evidence.hrvWindowCount) 个五分钟窗口")
                 } else {
                     let window = evidence.estimatedNight ? "估算夜间窗口 · 中位数" : "整夜中位数"
-                    let unit = evidence.metric == .hrvRMSSD ? "个有效片段" : "个样本"
-                    Text("\(window) · 共 \(evidence.sampleCount) \(unit)")
+                    Text("\(window) · 共 \(evidence.sampleCount) 个样本")
                 }
             }
             if evidence.influence > 0 { Text(evidence.impact.title) }
@@ -240,6 +242,9 @@ struct DashboardView: View {
             }
             if let center = baseline.center {
                 Text("基线 \(center.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit)")
+            }
+            if baseline.isDrifted, let personal = baseline.personalCenter {
+                Text("个人中位数 \(personal.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit) · 已校正基线漂移")
             }
             if let deviation = evidence.deviation {
                 Text("偏离基线 \(deviation.formatted(.number.precision(.fractionLength(1)))) 个波动尺度")

@@ -3,10 +3,10 @@ import XCTest
 
 final class ScoringTests: XCTestCase {
     func testAdverseDirectionsForSleepPulseRespirationAndTemperature() {
-        for (metric, value) in [(Metric.awakeMinutes, 40.0), (.restingHeartRate, 73), (.respiratoryRate, 14)] {
+        for (metric, value) in [(Metric.awakeMinutes, 32.0), (.restingHeartRate, 73), (.respiratoryRate, 13.5)] {
             XCTAssertEqual(Fixture.assess([Fixture.sample(metric, value, night: true)]).score, 79)
         }
-        let history = Fixture.history(5, metric: .wristTemperature, value: 35)
+        let history = Fixture.history(14, metric: .wristTemperature, value: 35)
         for value in [34.875, 35.125] {
             XCTAssertEqual(Fixture.assess([Fixture.sample(.wristTemperature, value, night: true)], history: history).score, 79)
         }
@@ -72,15 +72,15 @@ final class ScoringTests: XCTestCase {
     }
 
     func testOnlyDistinctMarkedNightAnomaliesCompound() throws {
-        let history = Fixture.history(5, metric: .wristTemperature, value: 35)
+        let history = Fixture.history(14, metric: .wristTemperature, value: 35)
         func sub(_ pairs: [(Metric, Double)]) throws -> Double {
             try XCTUnwrap(Fixture.assess(pairs.map { Fixture.sample($0.0, $0.1, night: true) }, history: history).subscores[.nightVitals])
         }
-        let single = try sub([(.respiratoryRate, 22)])
-        XCTAssertEqual(try sub([(.respiratoryRate, 22), (.wristTemperature, 35.375)]), single - 2, accuracy: 1e-8)
-        XCTAssertEqual(try sub([(.heartRate, 120), (.restingHeartRate, 89)]), single, accuracy: 1e-8)
-        XCTAssertEqual(try sub([(.respiratoryRate, 18), (.wristTemperature, 35.125)]),
-                       try sub([(.respiratoryRate, 18)]), accuracy: 1e-8)
+        let single = try sub([(.respiratoryRate, 21.5)])
+        XCTAssertEqual(try sub([(.respiratoryRate, 21.5), (.wristTemperature, 35.375)]), single - 2, accuracy: 1e-8)
+        XCTAssertEqual(try sub([(.heartRate, 85), (.restingHeartRate, 89)]), single, accuracy: 1e-8)
+        XCTAssertEqual(try sub([(.respiratoryRate, 17.5), (.wristTemperature, 35.125)]),
+                       try sub([(.respiratoryRate, 17.5)]), accuracy: 1e-8)
     }
 
     func testLatestValidDaytimeSampleWinsAndOrderingIsStable() {
@@ -92,7 +92,7 @@ final class ScoringTests: XCTestCase {
     }
 
     func testNightAndDayPulseCanBothContribute() throws {
-        let samples = [Fixture.sample(.heartRate, 75, age: 3600, night: true), Fixture.sample(.heartRate, 90)]
+        let samples = [Fixture.sample(.heartRate, 61, age: 3600, night: true), Fixture.sample(.heartRate, 90)]
         let scores = Fixture.assess(samples).subscores
         XCTAssertEqual(scores[.nightVitals], 84)
         XCTAssertEqual(try XCTUnwrap(scores[.daytime]), 79.05882, accuracy: 0.0001)

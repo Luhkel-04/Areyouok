@@ -35,7 +35,7 @@ public struct AdvisorSummary: Encodable, Sendable {
         evidence = snapshot.evidence.map {
             Evidence(metric: $0.metric, dimension: $0.dimension, freshness: $0.freshness,
                      minutesAgo: $0.sampledAt.map(minutes), deviation: $0.deviation,
-                     isBuildingBaseline: $0.baselineDays < 5)
+                     isBuildingBaseline: $0.baseline.isBuilding)
         }
         quickCheck = snapshot.quickCheck.map {
             let age = now.timeIntervalSince($0.sampledAt)
@@ -52,6 +52,13 @@ public enum AdvisorPrompt {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let json = String(decoding: try encoder.encode(summary), as: UTF8.self)
+        if summary.feeling == .unreported {
+            return """
+            体感尚未填写。只从 subscores 的可用维度中选出最值得查看的一项。
+            只返回 JSON 对象 {"focus":"维度名"}，维度可为 sleep、nightVitals 或 daytime。
+            \(json)
+            """
+        }
         return """
         结合体感、场景、相对个人基线的偏差与数据距今分钟数，用简短中文解读。保留本地分数。
         missing 表示缺失，overnight 表示夜间汇总，daily 表示日级静息心率，stale 表示较旧。缺分时说明数据不足。

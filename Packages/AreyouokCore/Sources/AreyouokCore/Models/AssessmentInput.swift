@@ -8,7 +8,7 @@ public enum Metric: String, CaseIterable, Codable, Sendable {
 
     var isHRV: Bool { self == .hrvSDNN || self == .hrvRMSSD }
 
-    func accepts(_ value: Double) -> Bool {
+    public func accepts(_ value: Double) -> Bool {
         guard value.isFinite else { return false }
         switch self {
         case .sleepMinutes, .awakeMinutes: return (0...1440).contains(value)
@@ -44,7 +44,7 @@ public struct MetricSample: Sendable {
 }
 
 public enum ActivityContext: String, Codable, Sendable { case work, fitness, outdoors, rest, other }
-public enum Feeling: String, Codable, Sendable { case normal, tired, unwell }
+public enum Feeling: String, Codable, Sendable { case unreported, normal, tired, unwell }
 
 /// Optional stage durations from the same night as the aggregated sleep sample.
 public struct SleepStages: Sendable {
@@ -91,7 +91,7 @@ public struct AssessmentInput: Sendable {
 
     public init(samples: [MetricSample] = [], sleepStages: SleepStages? = nil,
                 quickCheck: QuickCheckSummary? = nil, context: ActivityContext = .other,
-                feeling: Feeling = .normal) {
+                feeling: Feeling = .unreported) {
         self.samples = samples
         self.sleepStages = sleepStages
         self.quickCheck = quickCheck

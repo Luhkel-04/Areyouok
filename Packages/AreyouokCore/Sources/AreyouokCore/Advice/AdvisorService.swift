@@ -36,7 +36,7 @@ public enum AdvisorService {
         }
         do {
             let response = try await provider.response(for: AdvisorSummary(snapshot))
-            if let advice = decode(response) {
+            if let advice = decodedAdvice(response, for: snapshot) {
                 return .init(advice: advice, source: .provider)
             }
             return .init(advice: local, source: .invalidResponse)
@@ -48,19 +48,26 @@ public enum AdvisorService {
     /// Use the current assessment when applying a cached or delayed response.
     public static func resolve(_ response: String, for snapshot: VitalitySnapshot) -> VitalityAdvice {
         if let alert = SafetyGuardrail.alert(for: snapshot.feeling) { return alert }
-        guard snapshot.score != nil, let advice = decode(response) else {
+        guard snapshot.score != nil, let advice = decodedAdvice(response, for: snapshot) else {
             return LocalAdvisor.advice(for: snapshot)
         }
         return advice
     }
 
-    private static func decode(_ response: String) -> VitalityAdvice? {
+    private static func decodedAdvice(_ response: String, for snapshot: VitalitySnapshot) -> VitalityAdvice? {
         var json = response.trimmingCharacters(in: .whitespacesAndNewlines)
         if json.hasPrefix("```"), json.hasSuffix("```"), let newline = json.firstIndex(of: "\n") {
             let body = json[json.index(after: newline)...]
             json = String(body.dropLast(3))
         }
-        guard let advice = try? JSONDecoder().decode(VitalityAdvice.self, from: Data(json.utf8)),
+        let data = Data(json.utf8)
+        if snapshot.feeling == .unreported {
+            struct Focus: Decodable { let focus: Dimension }
+            guard let focus = try? JSONDecoder().decode(Focus.self, from: data).focus,
+                  snapshot.subscores[focus] != nil else { return nil }
+            return LocalAdvisor.sensorSummary(snapshot, focus: focus)
+        }
+        guard let advice = try? JSONDecoder().decode(VitalityAdvice.self, from: data),
               !advice.actionAdvice.isEmpty,
               ([advice.headline, advice.summary, advice.dataConfidenceNote] + advice.actionAdvice + advice.keyDrivers)
                 .allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })

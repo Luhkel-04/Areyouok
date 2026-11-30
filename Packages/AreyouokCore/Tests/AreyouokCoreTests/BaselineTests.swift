@@ -4,8 +4,8 @@ import XCTest
 final class BaselineTests: XCTestCase {
     func testNightPulseAndHRVUseNightHistoryEvenWithDenserDaytimeSampling() {
         for metric in [Metric.heartRate, .hrvSDNN] {
-            let day = Fixture.history(5, metric: metric, value: 85)
-            let night = (1...5).map { Fixture.sample(metric, 55, age: Double($0) * 86400, night: true) }
+            let day = Fixture.history(14, metric: metric, value: 85)
+            let night = (1...14).map { Fixture.sample(metric, 55, age: Double($0) * 86400, night: true) }
             let baseline = Fixture.baseline(day + day + night)
             XCTAssertEqual(baseline.entry(for: metric).center!, 85, accuracy: 1e-10)
             XCTAssertEqual(baseline.entry(for: metric, period: .night).center!, 55, accuracy: 1e-10)
@@ -18,9 +18,8 @@ final class BaselineTests: XCTestCase {
         let base = Fixture.baseline(history)
         let entry = base.entry(for: .heartRate)
         XCTAssertEqual(entry.days, 6)
-        XCTAssertEqual(entry.center, 60)
-        XCTAssertEqual(entry.scale, 7.5)
-        XCTAssertEqual(base.deviation(for: .heartRate, value: 75), 2)
+        XCTAssertEqual(entry.personalCenter, 60)
+        XCTAssertEqual(try XCTUnwrap(entry.center), 75 + (60 - 75) * 6.0 / 14, accuracy: 1e-9)
     }
     func testMedianAndScaledMADForEvenHistory() throws {
         let history = [50, 60, 70, 80, 90, 100].enumerated().map {
@@ -28,15 +27,17 @@ final class BaselineTests: XCTestCase {
         }
         let entry = Fixture.baseline(history).entry(for: .heartRate)
         XCTAssertEqual(entry.center, 75)
-        XCTAssertEqual(entry.scale, 15 * 1.4826, accuracy: 1e-8)
+        XCTAssertEqual(entry.scale, 15 + (15 * 1.4826 - 15) * 6 / 14, accuracy: 1e-8)
     }
     func testColdStartBlendsByDistinctDays() throws {
-        for count in 0...5 {
+        for count in 0...14 {
             let history = count == 0 ? [] : Fixture.history(count, value: 60)
             let entry = Fixture.baseline(history).entry(for: .heartRate)
-            XCTAssertEqual(entry.center, 75 - 3 * Double(count))
-            XCTAssertEqual(entry.isBuilding, count < 5)
-            XCTAssertEqual(entry.progressNote, count < 5 ? "个人基线建立中（已收集 \(count)/14 天）" : nil)
+            let share = Double(count) / 14
+            XCTAssertEqual(try XCTUnwrap(entry.center), 75 - 15 * share, accuracy: 1e-9)
+            XCTAssertEqual(entry.scale, 15 - 7.5 * share, accuracy: 1e-9)
+            XCTAssertEqual(entry.isBuilding, count < 14)
+            XCTAssertEqual(entry.progressNote, count < 14 ? "个人基线建立中（已收集 \(count)/14 天）" : nil)
         }
     }
     func testWindowExcludesTodayFutureAndOldSamples() {

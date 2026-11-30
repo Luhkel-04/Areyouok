@@ -22,6 +22,20 @@ final class AdviceTests: XCTestCase {
      "cautionLevel":"normal","dataConfidenceNote":"部分数据缺失。"}
     """
     private let pulse = Fixture.sample(.heartRate, 75)
+    func testUnreportedFeelingDisplaysOnlyLocallyRenderedFacts() async throws {
+        let snapshot = LocalVitalityEngine.assess(.init(samples: [pulse]), baseline: Fixture.baseline(),
+                                                  at: Fixture.now, calendar: Fixture.calendar)
+        XCTAssertEqual(snapshot.feeling, .unreported)
+        let hostile = #"{"focus":"daytime","headline":"医疗建议","actionAdvice":["医疗建议"]}"#
+        let expected = AdvisorService.resolve(hostile, for: snapshot)
+        XCTAssertEqual(expected.headline, "日内状态 84 分")
+        XCTAssertFalse(try String(decoding: JSONEncoder().encode(expected), as: UTF8.self).contains("医疗建议"))
+        let remote = await AdvisorService.evaluate(snapshot, provider: Provider(.success(hostile)), consent: Consent(granted: true))
+        XCTAssertEqual(remote.advice, expected)
+        XCTAssertEqual(AdvisorService.resolve(json, for: snapshot), LocalAdvisor.advice(for: snapshot))
+        XCTAssertEqual(AdvisorService.resolve(#"{"focus":"sleep"}"#, for: snapshot), LocalAdvisor.advice(for: snapshot))
+        XCTAssertTrue(try AdvisorPrompt.build(AdvisorSummary(snapshot)).contains("unreported"))
+    }
     func testExplicitConsentAndValidStructuredReply() async {
         let provider = Provider(.success(json))
         let advice = await AdvisorService.advice(for: Fixture.assess([pulse]), provider: provider, consent: Consent(granted: true))
@@ -116,14 +130,25 @@ final class AdviceTests: XCTestCase {
     func testOutboundSchemaOnlyContainsAllowlistedFieldsAndRelativeTime() throws {
         let check = try XCTUnwrap(QuickCheckSummary(at: Fixture.now.addingTimeInterval(-3700), meanBPM: 75,
                                                     peakBPM: 78, standardDeviationBPM: 1, changeBPM: -1))
-        let summary = AdvisorSummary(Fixture.assess([pulse, Fixture.sample(.hrvRMSSD, 53, night: true),
-                                                     Fixture.sample(.hrvSDNN, 13, night: true)],
-                                                    feeling: .unwell, check: check))
+        let profile = UserProfile(age: 65, sex: .female,
+                                  sleepSchedule: try XCTUnwrap(SleepSchedule(bedtimeMinutes: 22 * 60, wakeMinutes: 6 * 60)))
+        let history = Fixture.history(6, metric: .sleepMinutes, value: 300)
+        let baseline = PersonalBaselineEngine().build(history: history, profile: profile,
+                                                       at: Fixture.now, calendar: Fixture.calendar)
+        XCTAssertTrue(baseline.entry(for: .sleepMinutes).isDrifted)
+        let input = AssessmentInput(samples: [pulse, Fixture.sample(.hrvRMSSD, 53, night: true),
+                                              Fixture.sample(.hrvSDNN, 13, night: true),
+                                              Fixture.sample(.sleepMinutes, 300, night: true)],
+                                    quickCheck: check, feeling: .unwell)
+        let snapshot = LocalVitalityEngine.assess(input, baseline: baseline, profile: profile,
+                                                  at: Fixture.now, calendar: Fixture.calendar)
+        let summary = AdvisorSummary(snapshot)
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(summary)) as? [String: Any])
         XCTAssertEqual(Set(obj.keys), ["context","feeling","subscores","score","evidence","quickCheck"])
         let evidence = try XCTUnwrap(obj["evidence"] as? [[String: Any]])
         let keys: Set<String> = ["metric","dimension","minutesAgo","freshness","deviation","isBuildingBaseline"]
         XCTAssertEqual(Set(evidence.flatMap(\.keys)), keys)
+        XCTAssertEqual(evidence.first { $0["metric"] as? String == "sleepMinutes" }?["isBuildingBaseline"] as? Bool, true)
         XCTAssertTrue(evidence.contains { $0["metric"] as? String == "hrvRMSSD" })
         XCTAssertFalse(evidence.contains { $0["metric"] as? String == "hrvSDNN" && $0["dimension"] as? String == "nightVitals" })
         XCTAssertEqual(summary.quickCheck?.minutesAgo, 61)

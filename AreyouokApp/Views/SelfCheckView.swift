@@ -5,7 +5,7 @@ struct SelfCheckView: View {
     @Environment(\.dismiss) private var dismiss
     let store: AssessmentStore
     @State private var context: ActivityContext = .other
-    @State private var feeling: Feeling = .normal
+    @State private var feeling: Feeling = .unreported
 
     var body: some View {
         NavigationStack {
@@ -25,7 +25,7 @@ struct SelfCheckView: View {
                         feeling = selection
                         if selection == .unwell { store.reportUnwell() }
                     })) {
-                        ForEach(Feeling.options, id: \.self) { Text($0.title).tag($0) }
+                        ForEach(feelingOptions, id: \.self) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
@@ -56,6 +56,10 @@ struct SelfCheckView: View {
             }
         }
     }
+
+    private var feelingOptions: [Feeling] {
+        store.snapshot.feeling == .unwell ? [.normal, .tired, .unwell] : [.unreported, .normal, .tired, .unwell]
+    }
 }
 
 extension ActivityContext {
@@ -73,10 +77,9 @@ extension ActivityContext {
 }
 
 extension Feeling {
-    static let options: [Self] = [.normal, .tired, .unwell]
-
     var title: String {
         switch self {
+        case .unreported: "尚未填写"
         case .normal: "状态正常"
         case .tired: "有点疲惫"
         case .unwell: "明显不适"

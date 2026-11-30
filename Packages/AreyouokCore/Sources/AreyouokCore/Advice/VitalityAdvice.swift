@@ -14,6 +14,7 @@ public struct VitalityAdvice: Codable, Equatable, Sendable {
 public enum LocalAdvisor {
     public static func advice(for snapshot: VitalitySnapshot) -> VitalityAdvice {
         if let alert = SafetyGuardrail.alert(for: snapshot.feeling) { return alert }
+        if snapshot.feeling == .unreported { return sensorSummary(snapshot) }
         let caution: CautionLevel
         switch snapshot.level {
         case .rest: caution = .restNow
@@ -37,6 +38,26 @@ public enum LocalAdvisor {
         return .init(headline: snapshot.score == nil ? "数据不足" : headline, summary: note,
                      actionAdvice: [action], keyDrivers: snapshot.keyDrivers.map { $0.metric.label },
                      cautionLevel: caution, dataConfidenceNote: note)
+    }
+
+    // With no subjective report, render only facts from the current local snapshot.
+    static func sensorSummary(_ snapshot: VitalitySnapshot, focus: Dimension? = nil) -> VitalityAdvice {
+        let title: String
+        if let focus, let subscore = snapshot.subscores[focus] {
+            let name: String
+            switch focus {
+            case .nightVitals: name = "夜间体征"
+            case .daytime: name = "日内状态"
+            case .sleep: name = "睡眠恢复"
+            }
+            title = "\(name) \(Int(subscore.rounded())) 分"
+        } else {
+            title = snapshot.score == nil ? "数据不足" : "本次活力评分"
+        }
+        let note = "尚未填写本次体感。"
+        return .init(headline: title, summary: note, actionAdvice: ["可以在即时自查中记录感受。"],
+                     keyDrivers: snapshot.keyDrivers.map { $0.metric.label }, cautionLevel: .normal,
+                     dataConfidenceNote: note)
     }
 }
 

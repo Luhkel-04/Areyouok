@@ -25,6 +25,7 @@ public struct MetricEvidence: Sendable {
     public let freshness: Freshness
     public let value: Double?
     public let sampleCount: Int
+    public let hrvWindowCount: Int
     public let estimatedNight: Bool
     public let deviation: Double?
     public let baseline: PersonalBaseline.Entry
@@ -68,7 +69,7 @@ public enum LocalVitalityEngine {
                                 Slot(.respiratoryRate, 0.13), Slot(.wristTemperature, 0.13), Slot(.oxygenPercent, 0.06)]
     private static let daytime = [Slot(.heartRate, 0.50), Slot(.hrvSDNN, 0.50)]
 
-    public static func assess(_ input: AssessmentInput, baseline: PersonalBaseline,
+    public static func assess(_ input: AssessmentInput, baseline: PersonalBaseline, profile: UserProfile = .default,
                               at now: Date, calendar: Calendar) -> VitalitySnapshot {
         let check = input.quickCheck.flatMap { $0.sampledAt <= now ? $0 : nil }
         var samples = input.samples
@@ -84,7 +85,7 @@ public enum LocalVitalityEngine {
             for slot in slots {
                 func read(_ metric: Metric) -> MetricEvidence {
                     makeEvidence(groups[metric, default: []], metric: metric, dimension: dimension,
-                                 baseline: baseline, at: now, calendar: calendar)
+                                 baseline: baseline, profile: profile, at: now, calendar: calendar)
                 }
                 var item = read(slot.metric)
                 if slot.metric == .hrvRMSSD, item.influence == 0 {
@@ -93,7 +94,13 @@ public enum LocalVitalityEngine {
                 }
                 evidence.append(item)
                 guard item.influence > 0 else { continue }
-                let weight = item.influence * slot.weight
+                var metricWeight = slot.weight
+                if item.metric == .hrvRMSSD {
+                    let share = slot.weight + 0.10 * recoverySupport(windows: item.hrvWindowCount)
+                    // Express the new share relative to the unchanged weights of the other slots.
+                    metricWeight = (1 - slot.weight) * share / (1 - share)
+                }
+                let weight = item.influence * metricWeight
                 weightSum += weight
                 changes += weight * item.scoreChange
                 confidence = max(confidence, item.influence)
@@ -119,23 +126,25 @@ public enum LocalVitalityEngine {
     }
 
     private static func makeEvidence(_ samples: [MetricSample], metric: Metric, dimension: Dimension,
-                                     baseline: PersonalBaseline, at now: Date, calendar: Calendar) -> MetricEvidence {
+                                     baseline: PersonalBaseline, profile: UserProfile, at now: Date,
+                                     calendar: Calendar) -> MetricEvidence {
         let period: SamplePeriod = dimension == .daytime || metric == .restingHeartRate ? .daytime : .night
         let matching = samples.filter { metric == .restingHeartRate || $0.period == period }
         let selected: [MetricSample]
         if dimension == .daytime {
             selected = matching.max(by: MetricSample.earlier).map { [$0] } ?? []
         } else {
-            let days = Dictionary(grouping: matching) { $0.referenceDay(in: calendar) }
+            let days = Dictionary(grouping: matching) { $0.referenceDay(in: calendar, sleepSchedule: profile.sleepSchedule) }
             let today = calendar.startOfDay(for: now)
             let day = days[today] != nil ? today : days.keys.filter { $0 < today }.max()
             selected = day.flatMap { days[$0] } ?? []
         }
         let latest = selected.max(by: MetricSample.earlier)
-        let freshness = Freshness.classify(latest, at: now, calendar: calendar)
-        let day = latest?.referenceDay(in: calendar)
+        let freshness = Freshness.classify(latest, at: now, calendar: calendar, sleepSchedule: profile.sleepSchedule)
+        let day = latest?.referenceDay(in: calendar, sleepSchedule: profile.sleepSchedule)
         let entry = baseline.entry(for: metric, period: period, referenceDay: day)
-        let value = selected.isEmpty ? nil : metric.physical(modeledMedian(selected))
+        let summary = modeledSummary(selected)
+        let value = summary.map { metric.physical($0.value) }
         let deviation = value.flatMap { baseline.deviation(for: metric, value: $0, period: period, referenceDay: day) }
         var influence = 0.0
         var change = 0.0, adverse = 0.0
@@ -148,11 +157,13 @@ public enum LocalVitalityEngine {
             } else if freshness == .overnight { influence = 1 }
             if influence > 0 {
                 (change, adverse, impact) = response(metric: metric, z: deviation, value: value, center: center,
-                                                     scale: entry.scale, count: selected.count, period: period)
+                                                     scale: entry.scale, count: selected.count, period: period,
+                                                     windows: summary?.windows ?? 0, profile: profile)
             }
         }
         return .init(metric: metric, dimension: dimension, sampledAt: latest?.sampledAt, freshness: freshness,
-                     value: value, sampleCount: selected.count, estimatedNight: selected.contains(where: \.estimatedNight),
+                     value: value, sampleCount: selected.count, hrvWindowCount: summary?.windows ?? 0,
+                     estimatedNight: selected.contains(where: \.estimatedNight),
                      deviation: deviation, baseline: entry, influence: influence, impact: impact,
                      scoreChange: change, adverseExcess: adverse)
     }
@@ -163,7 +174,8 @@ public enum LocalVitalityEngine {
     }
 
     private static func response(metric: Metric, z: Double, value: Double, center: Double,
-                                 scale: Double, count: Int, period: SamplePeriod) -> (Double, Double, MetricEvidence.Impact) {
+                                 scale: Double, count: Int, period: SamplePeriod, windows: Int,
+                                 profile: UserProfile) -> (Double, Double, MetricEvidence.Impact) {
         var adverse = 0.0, positive = 0.0, bonusWeight = 1.0
         switch metric {
         case .hrvRMSSD, .hrvSDNN:
@@ -177,7 +189,8 @@ public enum LocalVitalityEngine {
             }
         case .sleepMinutes:
             adverse = -z - 0.5
-            positive = (min(540, value) - max(420, center)) / scale - 0.5
+            let range = PopulationReference.sleepBonusRange(for: profile)
+            positive = (min(range.upperBound, value) - max(range.lowerBound, center)) / scale - 0.5
         case .awakeMinutes: adverse = z - 0.5
         case .respiratoryRate, .wristTemperature: adverse = abs(z) - 0.5
         case .oxygenPercent: adverse = max(-z - 1.5, count >= 3 ? (92 - value) / 2 : 0)
@@ -185,7 +198,10 @@ public enum LocalVitalityEngine {
         adverse = max(0, adverse)
         positive = max(0, positive)
         let a2 = adverse * adverse, p2 = positive * positive
-        let change = 16 * bonusWeight * p2 / (p2 + 0.36) - anchor * a2 / (a2 + 4)
+        let baselineLoss = anchor * a2 / (a2 + 4)
+        let bonus = metric == .hrvRMSSD ? rmssdRecoveryBonus(positiveExcess: positive, windows: windows)
+            : 16 * bonusWeight * p2 / (p2 + 0.36)
+        let change = bonus - baselineLoss
         let impact: MetricEvidence.Impact
         if adverse >= 1.5 { impact = .marked }
         else if adverse > 0 { impact = .mild }
@@ -193,5 +209,15 @@ public enum LocalVitalityEngine {
         else if abs(z) > 0.5 { impact = .noBonus }
         else { impact = .neutral }
         return (change, adverse, impact)
+    }
+
+    private static func recoverySupport(windows: Int) -> Double {
+        smoothstep(Double(windows - 5) / 43)
+    }
+
+    private static func rmssdRecoveryBonus(positiveExcess: Double, windows: Int) -> Double {
+        let squared = positiveExcess * positiveExcess
+        let halfSaturationSquared = 0.36 - 0.11 * recoverySupport(windows: windows)
+        return (100 - anchor) * squared / (squared + halfSaturationSquared)
     }
 }

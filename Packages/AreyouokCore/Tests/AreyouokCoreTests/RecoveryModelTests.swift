@@ -3,8 +3,8 @@ import XCTest
 
 final class RecoveryModelTests: XCTestCase {
     func testFiveReplayScenarios() throws {
-        let expected = [(84.0, 84.0, 84.0, 84), (92.857, 90.438, 87.279, 90), (84, 84, 84, 84),
-                        (28.360, 66.532, 58.097, 51), (49.226, 23.587, 34.843, 36)]
+        let expected = [(84.0, 84.0, 84.0, 84), (92.857, 91.746, 87.279, 91), (84, 84, 84, 84),
+                        (25.147, 60.507, 58.097, 47), (46.013, 19.580, 34.843, 33)]
         for ((name, scenario), (sleep, night, day, score)) in zip(ScenarioNight.cases, expected) {
             let snapshot = scenario.assess()
             XCTAssertEqual(try XCTUnwrap(snapshot.subscores[.sleep]), sleep, accuracy: 0.001, name)
@@ -52,7 +52,7 @@ final class RecoveryModelTests: XCTestCase {
     }
 
     func testLogSymmetryEvenNightMedianAndSeparateBaselines() throws {
-        let history = (1...8).flatMap { day in
+        let history = (1...14).flatMap { day in
             [Fixture.sample(.hrvSDNN, 90, age: Double(day) * 86400),
              Fixture.sample(.hrvSDNN, 50, age: Double(day) * 86400, night: true),
              Fixture.sample(.hrvRMSSD, 20, age: Double(day) * 86400, night: true),
@@ -82,7 +82,7 @@ final class RecoveryModelTests: XCTestCase {
         }
         let entry = Fixture.baseline(history).entry(for: .hrvRMSSD, period: .night)
         XCTAssertEqual(try XCTUnwrap(entry.center), 40, accuracy: 1e-9)
-        XCTAssertEqual(entry.scale, log(2) * 1.4826, accuracy: 1e-9)
+        XCTAssertEqual(entry.scale, 0.36 + (log(2) * 1.4826 - 0.36) * 5 / 14, accuracy: 1e-9)
         XCTAssertEqual(entry.days, 5)
     }
 
@@ -106,24 +106,24 @@ final class RecoveryModelTests: XCTestCase {
         let day = Fixture.calendar.startOfDay(for: Fixture.now)
         let before = MetricSample(.heartRate, 40, at: day.addingTimeInterval(-3600), period: .night)
         let after = MetricSample(.heartRate, 80, at: day.addingTimeInterval(3600), period: .night)
-        let prior = (1...5).map { Fixture.sample(.heartRate, 60, age: Double($0) * 86400, night: true) }
+        let prior = (1...14).map { Fixture.sample(.heartRate, 60, age: Double($0) * 86400, night: true) }
         let snap = Fixture.assess([before, after] + prior, history: prior + [before, after])
         let heart = try XCTUnwrap(snap.evidence.first { $0.metric == .heartRate && $0.dimension == .nightVitals })
-        XCTAssertEqual(heart.baselineDays, 5)
+        XCTAssertEqual(heart.baselineDays, 14)
         XCTAssertEqual(heart.value, 60)
         XCTAssertEqual(heart.sampleCount, 2)
         XCTAssertEqual(heart.deviation, 0)
     }
 
     func testDaytimeVitalsCannotEnterNightBaselineOrScore() throws {
-        let history = Fixture.history(5, metric: .respiratoryRate, value: 16) +
+        let history = Fixture.history(5, metric: .respiratoryRate, value: 15.5) +
             (1...10).map { Fixture.sample(.respiratoryRate, 30, age: Double($0) * 86400) }
-        let readings = [Fixture.sample(.respiratoryRate, 40), Fixture.sample(.respiratoryRate, 16, night: true)]
+        let readings = [Fixture.sample(.respiratoryRate, 40), Fixture.sample(.respiratoryRate, 15.5, night: true)]
         let snap = Fixture.assess(readings, history: history)
         let respiratory = try XCTUnwrap(snap.evidence.first { $0.metric == .respiratoryRate })
         XCTAssertEqual(respiratory.baselineDays, 5)
-        XCTAssertEqual(respiratory.baseline.center, 16)
-        XCTAssertEqual(respiratory.value, 16)
+        XCTAssertEqual(respiratory.baseline.center, 15.5)
+        XCTAssertEqual(respiratory.value, 15.5)
         XCTAssertEqual(respiratory.sampleCount, 1)
         XCTAssertEqual(snap.score, 84)
     }
@@ -154,7 +154,7 @@ final class RecoveryModelTests: XCTestCase {
     }
 
     func testAbsoluteOxygenPenaltyRequiresRepeatedLowReadings() throws {
-        let history = Fixture.history(5, metric: .oxygenPercent, value: 90)
+        let history = Fixture.history(14, metric: .oxygenPercent, value: 90)
         let samples = (0..<3).map { Fixture.sample(.oxygenPercent, 90, age: Double(60 * $0), night: true) }
         XCTAssertEqual(Fixture.assess(Array(samples.prefix(2)), history: history).score, 84)
         XCTAssertEqual(Fixture.assess(samples, history: history).score, 67)

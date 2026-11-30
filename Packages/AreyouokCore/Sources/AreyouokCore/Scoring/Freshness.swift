@@ -3,13 +3,15 @@ import Foundation
 public enum Freshness: String, Codable, Sendable {
     case realtime, recent, stale, overnight, daily, missing
 
-    public static func classify(_ sample: MetricSample?, at now: Date, calendar: Calendar) -> Self {
+    public static func classify(_ sample: MetricSample?, at now: Date, calendar: Calendar,
+                                sleepSchedule: SleepSchedule? = nil) -> Self {
         guard let sample, sample.metric.accepts(sample.value), sample.sampledAt <= now else { return .missing }
         if sample.metric == .restingHeartRate {
             return dailyWeight(sample, at: now, calendar: calendar) > 0 ? .daily : .stale
         }
         if sample.period == .night {
-            return sample.referenceDay(in: calendar) == calendar.startOfDay(for: now) ? .overnight : .stale
+            return sample.referenceDay(in: calendar, sleepSchedule: sleepSchedule) == calendar.startOfDay(for: now)
+                ? .overnight : .stale
         }
         switch now.timeIntervalSince(sample.sampledAt) {
         case ...300: return .realtime

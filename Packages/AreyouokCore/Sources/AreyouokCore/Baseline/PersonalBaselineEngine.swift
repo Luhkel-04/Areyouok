@@ -1,22 +1,5 @@
 import Foundation
 
-extension Metric {
-    // Centers in display units; scales in modeling units (natural log for HRV).
-    var reference: (center: Double, scale: Double) {
-        switch self {
-        case .sleepMinutes: return (450, 60)
-        case .awakeMinutes: return (25, 15)
-        case .restingHeartRate: return (65, 8)
-        case .respiratoryRate: return (16, 2)
-        case .oxygenPercent: return (97, 1.5)
-        case .wristTemperature: return (0, 0.25)
-        case .heartRate: return (75, 15)
-        case .hrvSDNN: return (45, 0.30)
-        case .hrvRMSSD: return (40, 0.36)
-        }
-    }
-}
-
 fileprivate struct BaselineSeries: Hashable, Sendable {
     let metric: Metric
     let night: Bool
@@ -29,12 +12,15 @@ fileprivate struct BaselineSeries: Hashable, Sendable {
 
 public struct PersonalBaseline: Sendable {
     public struct Entry: Sendable {
+        fileprivate static let buildingDays = 14
         public let center: Double?  // Physical units for display.
+        public let personalCenter: Double?
         public let scale: Double
         public let days: Int
-        public var isBuilding: Bool { days < 5 }
+        public let isDrifted: Bool
+        public var isBuilding: Bool { days < Self.buildingDays }
         public var progressNote: String? {
-            isBuilding ? "个人基线建立中（已收集 \(days)/14 天）" : nil
+            isBuilding ? "个人基线建立中（已收集 \(days)/\(Self.buildingDays) 天）" : nil
         }
     }
 
@@ -60,44 +46,57 @@ public struct PersonalBaselineEngine {
 
     public init(windowDays: Int = 14) { self.windowDays = min(30, max(14, windowDays)) }
 
-    public func build(history: [MetricSample], at now: Date, calendar: Calendar) -> PersonalBaseline {
+    public func build(history: [MetricSample], profile: UserProfile = .default,
+                      at now: Date, calendar: Calendar) -> PersonalBaseline {
         let today = calendar.startOfDay(for: now)
         let start = calendar.date(byAdding: .day, value: -windowDays, to: today)!
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today)!
         let previousStart = calendar.date(byAdding: .day, value: -1, to: start)!
         var groups: [BaselineSeries: [Date: [MetricSample]]] = [:]
         for sample in history where sample.sampledAt <= now && sample.eligible {
-            let day = sample.referenceDay(in: calendar)
+            let day = sample.referenceDay(in: calendar, sleepSchedule: profile.sleepSchedule)
             guard day < today, day >= (sample.metric == .restingHeartRate ? previousStart : start) else { continue }
             groups[BaselineSeries(sample.metric, sample.period), default: [:]][day, default: []].append(sample)
         }
         var entries: [BaselineSeries: PersonalBaseline.Entry] = [:]
-        var previousResting = summarize(.restingHeartRate, days: [])
+        let restingReference = PopulationReference.spec(for: .restingHeartRate, period: .daytime, profile: profile)
+        var previousResting = summarize(.restingHeartRate, days: [], reference: restingReference)
         for metric in Metric.allCases {
             for period in [SamplePeriod.daytime, .night] {
                 let key = BaselineSeries(metric, period)
                 guard entries[key] == nil else { continue }
-                let daily = groups[key, default: [:]].mapValues(modeledMedian)
-                entries[key] = summarize(metric, days: daily.compactMap { $0.key >= start ? $0.value : nil })
+                let daily = groups[key, default: [:]].compactMapValues { modeledSummary($0)?.value }
+                let reference = PopulationReference.spec(for: metric, period: period, profile: profile)
+                entries[key] = summarize(metric, days: daily.compactMap { $0.key >= start ? $0.value : nil },
+                                         reference: reference)
                 if metric == .restingHeartRate {
-                    previousResting = summarize(metric, days: daily.compactMap { $0.key < yesterday ? $0.value : nil })
+                    previousResting = summarize(metric, days: daily.compactMap { $0.key < yesterday ? $0.value : nil },
+                                                reference: restingReference)
                 }
             }
         }
         return PersonalBaseline(entries: entries, today: today, previousResting: previousResting)
     }
 
-    private func summarize(_ metric: Metric, days: [Double]) -> PersonalBaseline.Entry {
-        let reference = metric.reference
+    private func summarize(_ metric: Metric, days: [Double],
+                           reference: PopulationReference.ReferenceSpec) -> PersonalBaseline.Entry {
         guard !days.isEmpty else {
-            return .init(center: metric == .wristTemperature ? nil : reference.center, scale: reference.scale, days: 0)
+            return .init(center: reference.center, personalCenter: nil, scale: reference.scale, days: 0, isDrifted: false)
         }
-        let center = median(days)
-        let scale = max(reference.scale / 2, 1.4826 * median(days.map { abs($0 - center) }))
-        let share = min(1, Double(days.count) / 5)
-        let prior = metric.modeled(reference.center)
-        let blended = metric == .wristTemperature || share == 1 ? center : prior + share * (center - prior)
-        return .init(center: metric.physical(blended), scale: reference.scale + share * (scale - reference.scale),
-                     days: days.count)
+        let personal = median(days)
+        let target: Double
+        switch reference.softGuard {
+        case .lower(let floor): target = max(personal, metric.modeled(floor))
+        case .upper(let ceiling): target = min(personal, metric.modeled(ceiling))
+        case nil: target = personal
+        }
+        let anchored = personal + 0.25 * (target - personal)
+        let scale = max(reference.scale / 2, 1.4826 * median(days.map { abs($0 - personal) }))
+        let share = min(1, Double(days.count) / Double(PersonalBaseline.Entry.buildingDays))
+        let prior = reference.center.map(metric.modeled) ?? anchored
+        let blended = share == 1 ? anchored : prior + share * (anchored - prior)
+        return .init(center: metric.physical(blended), personalCenter: metric.physical(personal),
+                     scale: reference.scale + share * (scale - reference.scale), days: days.count,
+                     isDrifted: days.count >= 5 && target != personal)
     }
 }

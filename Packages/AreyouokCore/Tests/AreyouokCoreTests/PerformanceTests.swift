@@ -3,7 +3,9 @@ import XCTest
 
 final class PerformanceTests: XCTestCase {
     private let samples = Metric.allCases.map {
-        Fixture.sample($0, $0.reference.center == 0 ? 34.5 : $0.reference.center, night: $0 != .heartRate)
+        let night = $0 != .heartRate
+        let spec = PopulationReference.spec(for: $0, period: night ? .night : .daytime, profile: .default)
+        return Fixture.sample($0, spec.center ?? 34.5, night: night)
     }
 
     func testThirtyDayBaselinePerformance() {
