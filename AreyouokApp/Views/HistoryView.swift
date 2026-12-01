@@ -24,9 +24,10 @@ struct HistoryView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     Chart(window.records) { item in
+                        let accent = OKLCHColorInterpolator.accentColor(for: Double(item.score))
                         BarMark(x: .value("日期", item.date, unit: .day),
                                 y: .value("活力分", item.score), width: .ratio(0.58))
-                            .foregroundStyle(Color(red: 0.19, green: 0.40, blue: 0.33))
+                            .foregroundStyle(Color(red: accent.red, green: accent.green, blue: accent.blue))
                             .cornerRadius(4)
                             .accessibilityLabel(item.date.formatted(date: .abbreviated, time: .omitted))
                             .accessibilityValue("\(item.score) 分")

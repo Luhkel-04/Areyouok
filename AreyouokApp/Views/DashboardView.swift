@@ -3,6 +3,7 @@ import AreyouokCore
 
 struct DashboardView: View {
     let store: AssessmentStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var palette: SRGBColor { OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0)) }
     private var ink: Color { palette.prefersDarkText ? .black : .white }
@@ -17,7 +18,7 @@ struct DashboardView: View {
                     Label("模拟数据 · \(profile.title)", systemImage: "testtube.2")
                         .font(.footnote.weight(.semibold))
                 }
-                hero
+                scoreRing
                 if let message = store.healthStatus.message {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(message, systemImage: "heart.text.square")
@@ -55,53 +56,58 @@ struct DashboardView: View {
         .tint(Color(red: 0.15, green: 0.27, blue: 0.23))
     }
 
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let score = store.snapshot.score, let level = store.snapshot.level {
-                VStack(alignment: .leading, spacing: 1) {
-                    if store.snapshot.feeling != .unwell {
-                        Text(level.title).font(.headline)
-                    }
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(score, format: .number)
-                            .font(.system(size: 90, weight: .light, design: .serif))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.45)
-                            .contentTransition(.numericText())
-                        Text("/ 100")
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(ink.opacity(0.66))
-                    }
+    private var scoreRing: some View {
+        let score = store.snapshot.score
+        let progress = CGFloat(min(100, max(0, score ?? 0))) / 100
+        let accent = OKLCHColorInterpolator.accentColor(for: Double(score ?? 0))
+        let ringColor = Color(red: accent.red, green: accent.green, blue: accent.blue)
+        let stroke = StrokeStyle(lineWidth: 14, lineCap: .round)
+
+        return VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .stroke(ringColor.opacity(0.16), style: stroke)
+                    .accessibilityHidden(true)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(ringColor, style: stroke)
+                    .rotationEffect(.degrees(-90))
+                    .opacity(progress > 0 ? 1 : 0)
+                    .accessibilityHidden(true)
+
+                if let score {
+                    Text(score, format: .number)
+                        .font(.system(size: 76, weight: .light, design: .serif))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .accessibilityLabel("活力分 \(score)")
+                } else {
+                    Text("数据不足")
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 20)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(store.snapshot.feeling == .unwell ? "活力分 \(score)" : "活力分 \(score)，\(level.title)")
-                HStack(alignment: .top) {
-                    ForEach(dimensions, id: \.self) { dimension in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(dimension.title).font(.caption)
-                            dimensionResult(dimension)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                if store.snapshot.isLowConfidence {
-                    Text("夜间及睡眠依据不足 · 低置信度").font(.footnote)
-                }
-            } else {
-                Text("数据不足")
-                    .font(.system(.largeTitle, design: .serif))
-                    .padding(.vertical, 12)
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 184)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: score)
+
+            if store.snapshot.feeling != .unwell, let level = store.snapshot.level {
+                Text(level.title).font(.headline)
             }
         }
-        .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ink.opacity(palette.cardOpacity * 0.45), in: RoundedRectangle(cornerRadius: 26))
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private var baselineDetails: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("评分依据").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            if store.snapshot.score != nil, store.snapshot.isLowConfidence {
+                Text("夜间及睡眠依据不足 · 低置信度").font(.footnote)
+            }
             if store.snapshot.nightGate.isActive {
                 let metrics = store.snapshot.nightGate.activeMetrics.map(\.title).joined(separator: "、")
                 Text("夜间异常门控 · \(metrics) · 日内恢复加分受限").font(.footnote)

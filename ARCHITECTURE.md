@@ -40,7 +40,7 @@ Packages/AreyouokCore/
 4. 日内在各路最新读数之前取 30 分钟，以半衰期 10 分钟汇总五分钟窗口。RMSSD 超过一小时后由 SDNN 平滑接续。独立窗口或另一信号可确认持续偏离。时间更新的即时检测可替代普通心率，Core 也接受可选 `NapSummary`。各信号的 15、60、240 分钟新鲜度是 1、0.6、0。三维子分以 75 为稳态，夜间、睡眠、日内的基础权重为 48%／32%／20%。日内显著偏离时目标权重最高 35%。乘新鲜度后归一化并计算加权总分。门控下正向日内证据无法抬升夜间与睡眠的合成分。公式见 ADR-021。
 5. `VitalitySnapshot` 保存可用的三维子分、三维生效权重与夜间门控。`MetricEvidence` 保存 HRV 来源、物理量、样本数、覆盖时段、五分钟窗口数、使用的基线、影响方向和新鲜度。Dashboard 展示各子分、权重、主要影响项和过期证据。已有趋势保留记录当时的分数，当日刷新更新当日记录。
 6. `LocalAdvisor` 立即生成本地解读。`AdvisorService` 先检查 `SafetyGuardrail`、可用分数、Provider 和发送同意，再把 `AdvisorSummary` 交给 `VitalityAdvisorProvider`。评分白名单包括三维子分、生效权重、门控与低置信度，时间按相对分钟发送。未填写体感时仅接受一个可用维度名，由本机渲染事实说明。服务错误或无效响应回退到本地解读。
-7. 明显不适时显示固定 `safetyAlert`，无需等待网络。解析用的 `resolve(_:for:)` 同样先检查体感。颜色由分数经过五锚点 OKLCH 插值生成，iOS 18 起使用 `MeshGradient`，iOS 17 使用多层渐变。前景取对比度较高的黑或白。
+7. 明显不适时显示固定 `safetyAlert`，无需等待网络。解析用的 `resolve(_:for:)` 同样先检查体感。背景调用 `OKLCHColorInterpolator.color(for:)` 经过五锚点 OKLCH 插值取色，iOS 18 起使用 `MeshGradient`，iOS 17 使用多层渐变。文字取对比度较高的黑或白。圆环进度与趋势柱调用 `accentColor(for:)`，共用背景色的色相和插值曲线，降低明度并略提高彩度后转为 sRGB。
 
 ## 3. iPhone 状态与刷新
 
@@ -53,7 +53,7 @@ Packages/AreyouokCore/
 
 ## 4. iPhone 页面与 AI 授权
 
-1. `RootTabView` 把同一个 `AssessmentStore` 传给今日、建议、趋势和设置。四页各有独立的 `NavigationStack`，底部悬浮 Dock 按此顺序切换。`DashboardView` 展示活力分、三维子分、评分依据及健康权限提示。`AdvisorView` 展示本地建议或 DeepSeek 解读、体感反差、上次读取时间及 HRV 补采提示，通过 `.sheet` 打开 `SelfCheckView`。两页共用 `VitalityBackground` 与 `SafetyAlertView`，下拉时调用 `refreshForeground()`。明显不适时，两页优先展示护栏，建议页隐藏解读和提问，保留自查入口。悬浮 Dock 为滚动内容预留底部空间，通过环境中的 `isDockHidden` 在提问或设置输入框聚焦时收起。
+1. `RootTabView` 把同一个 `AssessmentStore` 传给今日、建议、趋势和设置。四页各有独立的 `NavigationStack`，底部悬浮 Dock 按此顺序切换。`DashboardView` 用圆环展示总分，在评分依据中列出三维子分与权重，并按需显示健康权限提示。`AdvisorView` 展示本地建议或 DeepSeek 解读、体感反差、上次读取时间及 HRV 补采提示，通过 `.sheet` 打开 `SelfCheckView`。两页共用 `VitalityBackground` 与 `SafetyAlertView`，下拉时调用 `refreshForeground()`。明显不适时，两页优先展示护栏，建议页隐藏解读和提问，保留自查入口。悬浮 Dock 为滚动内容预留底部空间，通过环境中的 `isDockHidden` 在提问或设置输入框聚焦时收起。
 2. `AdvisorSettings` 在本机分别保存健康摘要与用户输入授权，旧记录缺少 `allowsSendingUserInput` 时按关闭读取。设置页在健康摘要关闭时禁用用户输入开关。决策提问、随口记短语和本次自查的自定义活动名称需要两项授权，趋势复盘只需要健康摘要授权。任一授权的保存值发生变化，`AssessmentStore` 会取消当前 AI 任务并使该请求的旧回复失效。
 3. Core 的 `DailyAssessment` 和 `SelfCheckRecord` 可选保存各维度子分及 `scoringModel`。每日记录同时保存夜间门控，自查可保存随口记原文、标签及 `other` 场景的活动名称。旧 JSON 保留原分、晨间底盘和日内修正，自查刷新和标签回写使用同一个记录 ID。
 4. `AdvisorService` 在健康摘要获准且通过明显不适护栏后，按用户输入授权向 `AdvisorSummary` 交付本次自查的活动名称和随口记。活动名称去除首尾空白并限制为 20 字。随口记从前 100 字识别白名单短语。Prompt 将两项数据分别定界。分数与体感有反差时，可随健康摘要发送近 7 个本地日的最多 14 条摘要，内容限于相对天数、场景类别、体感、分数与白名单标签。未填体感时保持可用维度选择流程。
@@ -61,6 +61,6 @@ Packages/AreyouokCore/
 
 ## 5. 手动跨天复盘
 
-1. `HistoryView` 的趋势图和复盘共用 `TrendReviewWindow`。按本地日历取今天及之前 6 或 13 天内每天最新的有效分数。至少有 3 个有效日，且用户点击生成按钮时，`AssessmentStore` 才尝试请求。发送前还需有健康摘要授权和 API Key，使用实际记录，并通过当前体感护栏。
+1. `HistoryView` 的趋势图和复盘共用 `TrendReviewWindow`。按本地日历取今天及之前 6 或 13 天内每天最新的有效分数，柱高和强调色均取该记录的分数。至少有 3 个有效日，且用户点击生成按钮时，`AssessmentStore` 才尝试请求。发送前还需有健康摘要授权和 API Key，使用实际记录，并通过当前体感护栏。
 2. `TrendSummary` 只发送周期长度、相对天数、活力分、记录中的评分拆解和评分版本，以及当天自查的场景类别、体感和白名单标签。`TrendPrompt` 将三维子分与旧版带符号的修正分开解读，并要求区分单日波动与跨天变化。`TrendService` 在发送前校验授权和有效日数，在返回后校验 `TrendInsight` 的四个非空文本字段。
 3. `AssessmentStore` 按周期跟踪请求和错误。更改 AI 设置、移除 Key、切换模拟数据或报告明显不适时取消在途复盘，迟到的回复会被丢弃。成功时写入 `AssessmentHistory.trendReviews`，只替换对应周期的 `CachedTrendReview`。它保存生成时间、当时最新日级记录的本机时间以及结构化复盘。重新生成失败时仍可查看上次结果。最新记录时间更新后，页面提示手动重新生成。旧文件缺少缓存字段时按空缓存读取。

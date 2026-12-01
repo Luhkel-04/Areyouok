@@ -29,14 +29,22 @@ public enum OKLCHColorInterpolator {
     ]
 
     public static func color(for score: Double) -> SRGBColor {
+        interpolatedColor(for: score, lightnessOffset: 0, chromaOffset: 0)
+    }
+
+    public static func accentColor(for score: Double) -> SRGBColor {
+        interpolatedColor(for: score, lightnessOffset: -0.30, chromaOffset: 0.012)
+    }
+
+    private static func interpolatedColor(for score: Double, lightnessOffset: Double, chromaOffset: Double) -> SRGBColor {
         let value = score.isNaN ? 0 : min(100, max(0, score))
         let upper = anchors.firstIndex { $0.score >= value } ?? anchors.count - 1
         let a = anchors[max(0, upper - 1)], b = anchors[upper]
         let t = (value - a.score) / max(1, b.score - a.score)
         // Smoothstep keeps the hue monotonic and matches slopes at the anchors.
         let fraction = t * t * (3 - 2 * t)
-        let lightness = a.lightness + fraction * (b.lightness - a.lightness)
-        let chroma = a.chroma + fraction * (b.chroma - a.chroma)
+        let lightness = a.lightness + fraction * (b.lightness - a.lightness) + lightnessOffset
+        let chroma = a.chroma + fraction * (b.chroma - a.chroma) + chromaOffset
         let hue = (a.hue + fraction * (b.hue - a.hue)) * .pi / 180
         let x = chroma * cos(hue), y = chroma * sin(hue)
         // Inverse OKLab transform to linear sRGB, followed by sRGB transfer.
