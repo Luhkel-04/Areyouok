@@ -13,11 +13,12 @@ struct RootTabView: View {
     private static let dockHeight: CGFloat = 56
 
     private enum Page: CaseIterable, Hashable {
-        case today, history, settings
+        case today, advisor, history, settings
 
         var title: String {
             switch self {
             case .today: "今日"
+            case .advisor: "建议与自查"
             case .history: "趋势"
             case .settings: "设置"
             }
@@ -26,6 +27,7 @@ struct RootTabView: View {
         func symbol(selected: Bool) -> String {
             switch self {
             case .today: selected ? "sun.max.fill" : "sun.max"
+            case .advisor: selected ? "bubble.left.and.text.bubble.right.fill" : "bubble.left.and.text.bubble.right"
             case .history: "waveform.path.ecg"
             case .settings: "slider.horizontal.3"
             }
@@ -34,7 +36,8 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            page(.today) { DashboardView(store: store, openSettings: { select(.settings) }) }
+            page(.today) { DashboardView(store: store) }
+            page(.advisor) { AdvisorView(store: store, openSettings: { select(.settings) }) }
             page(.history) { HistoryView(store: store) }
             page(.settings) { SettingsView(store: store) }
         }

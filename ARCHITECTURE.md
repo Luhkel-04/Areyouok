@@ -10,7 +10,12 @@ AreyouokApp/                 iOS 17+ SwiftUI 入口、HealthKit 能力和后台�
 ├── HealthDataLayer/         HealthKit 只读数据源、睡眠整理、模拟数据源
 ├── AIAnalysisLayer/         DeepSeek 直连、Keychain、发送授权、后端代理预留
 ├── Assessment/              评估状态、档案偏好、本机历史、后台刷新调度
-└── Views/                   RootTabView 与悬浮 Dock、主屏、即时自查、趋势与记录、设置
+└── Views/                   RootTabView 与悬浮 Dock
+    ├── DashboardView.swift  今日评分与依据、共享动态背景及安全提示
+    ├── AdvisorView.swift    建议与自查、手动提问
+    ├── SelfCheckView.swift  即时自查表单
+    ├── HistoryView.swift    趋势与自查记录
+    └── SettingsView.swift   设置
 AreyouokWatchApp/            watchOS 10+ SwiftUI 入口
 AreyouokWatchWidgets/        WidgetKit 矩形表盘组件与扩展 Info.plist
 Packages/AreyouokCore/
@@ -48,11 +53,11 @@ Packages/AreyouokCore/
 
 ## 4. iPhone 页面与 AI 授权
 
-1. `AreyouokApp` 把同一个 `AssessmentStore` 交给 `RootTabView`，后者通过 `TabView` 平级承载今日、趋势和设置，各有独立的 `NavigationStack`。自查由今日页以 `.sheet` 打开。悬浮 Dock 使用底部安全区为滚动内容留空间，输入视图可通过环境中的 `isDockHidden` 控制焦点期间的显示状态。
+1. `RootTabView` 把同一个 `AssessmentStore` 传给今日、建议、趋势和设置。四页各有独立的 `NavigationStack`，底部悬浮 Dock 按此顺序切换。`DashboardView` 展示活力分、三维子分、评分依据及健康权限提示。`AdvisorView` 展示本地建议或 DeepSeek 解读、体感反差、上次读取时间及 HRV 补采提示，通过 `.sheet` 打开 `SelfCheckView`。两页共用 `VitalityBackground` 与 `SafetyAlertView`，下拉时调用 `refreshForeground()`。明显不适时，两页优先展示护栏，建议页隐藏解读和提问，保留自查入口。悬浮 Dock 为滚动内容预留底部空间，通过环境中的 `isDockHidden` 在提问或设置输入框聚焦时收起。
 2. `AdvisorSettings` 在本机分别保存健康摘要与用户输入授权，旧记录缺少 `allowsSendingUserInput` 时按关闭读取。设置页在健康摘要关闭时禁用用户输入开关。决策提问、随口记短语和本次自查的自定义活动名称需要两项授权，趋势复盘只需要健康摘要授权。任一授权的保存值发生变化，`AssessmentStore` 会取消当前 AI 任务并使该请求的旧回复失效。
 3. Core 的 `DailyAssessment` 和 `SelfCheckRecord` 可选保存各维度子分及 `scoringModel`。每日记录同时保存夜间门控，自查可保存随口记原文、标签及 `other` 场景的活动名称。旧 JSON 保留原分、晨间底盘和日内修正，自查刷新和标签回写使用同一个记录 ID。
 4. `AdvisorService` 在健康摘要获准且通过明显不适护栏后，按用户输入授权向 `AdvisorSummary` 交付本次自查的活动名称和随口记。活动名称去除首尾空白并限制为 20 字。随口记从前 100 字识别白名单短语。Prompt 将两项数据分别定界。分数与体感有反差时，可随健康摘要发送近 7 个本地日的最多 14 条摘要，内容限于相对天数、场景类别、体感、分数与白名单标签。未填体感时保持可用维度选择流程。
-5. `DecisionService` 检查护栏、可用分数和双授权，发送当前摘要与独立定界的问题，接收 `DecisionAdvice`。快捷问题取决于门控、日内子分相对 75 的偏离及总分。决策摘要只使用当前健康快照与场景类别。iPhone 通过独立任务和请求 ID 管理单轮回复，使用当前评分依据复核异步结果。提问与回复仅保存在本次界面状态中。
+5. 建议页「问一问」接受用户手动输入的一句安排。当提问不可用时，可从卡片切换到设置页。`DecisionService` 检查护栏、可用分数和双授权，发送当前摘要与独立定界的问题，接收 `DecisionAdvice`。决策摘要只使用当前健康快照与场景类别。iPhone 通过独立任务和请求 ID 管理单轮回复，使用当前评分依据复核异步结果。提问与回复仅保存在本次界面状态中。
 
 ## 5. 手动跨天复盘
 
