@@ -34,7 +34,7 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            page(.today) { DashboardView(store: store) }
+            page(.today) { DashboardView(store: store, openSettings: { select(.settings) }) }
             page(.history) { HistoryView(store: store) }
             page(.settings) { SettingsView(store: store) }
         }
@@ -48,6 +48,12 @@ struct RootTabView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isDockHidden)
         .sensoryFeedback(.selection, trigger: selectedTab)
+    }
+
+    private func select(_ page: Page) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+            selectedTab = page
+        }
     }
 
     private func page<Content: View>(_ page: Page, @ViewBuilder content: () -> Content) -> some View {
@@ -79,9 +85,7 @@ struct RootTabView: View {
     private func dockButton(for page: Page) -> some View {
         let isSelected = selectedTab == page
         return Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
-                selectedTab = page
-            }
+            select(page)
         } label: {
             Image(systemName: page.symbol(selected: isSelected))
                 .font(.system(size: 20, weight: .medium))

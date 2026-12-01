@@ -72,7 +72,7 @@ public struct AdvisorSummary: Encodable, Sendable {
     public let feeling: Feeling
     public let quickCheck: Check?
     public private(set) var userNote: String?
-    public let recentChecks: [RecentCheckSummary]?
+    public private(set) var recentChecks: [RecentCheckSummary]?
     public let scoreFeelingMismatch: Bool
 
     public static func hasScoreFeelingMismatch(score: Int?, feeling: Feeling) -> Bool {
@@ -117,6 +117,12 @@ public struct AdvisorSummary: Encodable, Sendable {
         copy.userNote = nil
         return copy
     }
+
+    func withoutUserContext() -> Self {
+        var copy = withoutUserNote()
+        copy.recentChecks = nil
+        return copy
+    }
 }
 
 public enum AdvisorPrompt {
@@ -155,9 +161,13 @@ public enum AdvisorPrompt {
     }
 
     static func noteBlock(_ note: String) throws -> String {
-        let quotedNote = String(decoding: try JSONEncoder().encode(note), as: UTF8.self)
+        try delimitedText(note, tag: "user_note")
+    }
+
+    static func delimitedText(_ text: String, tag: String) throws -> String {
+        let quotedText = String(decoding: try JSONEncoder().encode(text), as: UTF8.self)
             .replacingOccurrences(of: "<", with: "\\u003c")
             .replacingOccurrences(of: ">", with: "\\u003e")
-        return "<user_note>\n\(quotedNote)\n</user_note>"
+        return "<\(tag)>\n\(quotedText)\n</\(tag)>"
     }
 }

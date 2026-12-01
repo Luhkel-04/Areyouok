@@ -1,14 +1,22 @@
 import Foundation
 import AreyouokCore
 
-struct DeepSeekDirectProvider: VitalityAdvisorProvider {
+struct DeepSeekDirectProvider: VitalityAdvisorProvider, DecisionAdvisorProvider {
     let endpoint: URL
     let model: String
     let apiKey: String
 
     func response(for summary: AdvisorSummary) async throws -> String {
+        try await send(prompt: AdvisorPrompt.build(summary), maxTokens: 768)
+    }
+
+    func response(for summary: AdvisorSummary, question: String) async throws -> String {
+        try await send(prompt: DecisionPrompt.build(summary: summary, question: question), maxTokens: 384)
+    }
+
+    private func send(prompt: String, maxTokens: Int) async throws -> String {
         try Task.checkCancellation()
-        let body = CompletionRequest(model: model, messages: [.init(role: "user", content: try AdvisorPrompt.build(summary))])
+        let body = CompletionRequest(model: model, messages: [.init(role: "user", content: prompt)], max_tokens: maxTokens)
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("Bearer " + apiKey, forHTTPHeaderField: "Authorization")
@@ -41,7 +49,7 @@ struct DeepSeekDirectProvider: VitalityAdvisorProvider {
         let model: String
         let messages: [Message]
         let stream = false
-        let max_tokens = 768
+        let max_tokens: Int
         let response_format = ["type": "json_object"]
     }
 

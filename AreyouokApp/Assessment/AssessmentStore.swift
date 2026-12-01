@@ -14,6 +14,13 @@ final class AssessmentStore {
         case local(String?), loading, remote
     }
 
+    enum DecisionState {
+        case idle
+        case loading(question: String)
+        case loaded(question: String, advice: DecisionAdvice)
+        case failed(String)
+    }
+
     struct ProfilePreferences: Codable, Equatable {
         var ageBand: AgeBand?
         var isOlderAdult = false
@@ -32,7 +39,9 @@ final class AssessmentStore {
     private(set) var healthStatus: HealthStatus = .needsPermission
     private(set) var lastReadAt: Date?
     private(set) var adviceStatus: AdviceStatus = .local(nil)
+    private(set) var decisionState: DecisionState = .idle
     private(set) var settings: AdvisorSettings
+    private(set) var hasAdvisorKey = false
     private(set) var profilePreferences: ProfilePreferences
     private(set) var userProfile: UserProfile
     private(set) var mockProfile: MockProfile?
@@ -58,6 +67,9 @@ final class AssessmentStore {
     @ObservationIgnored private var adviceTask: Task<Void, Never>?
     @ObservationIgnored private var adviceID = UUID()
     @ObservationIgnored private var advisedSnapshot: VitalitySnapshot?
+    @ObservationIgnored private var decisionTask: Task<Void, Never>?
+    @ObservationIgnored private var decisionID = UUID()
+    @ObservationIgnored private var decisionSnapshot: VitalitySnapshot?
     @ObservationIgnored private var selfCheckTask: Task<Void, Never>?
     @ObservationIgnored private var selfCheckID = UUID()
     @ObservationIgnored private var observationTask: Task<Void, Never>?
@@ -76,10 +88,18 @@ final class AssessmentStore {
         settings = UserDefaults.standard.data(forKey: "advisorSettings")
             .flatMap { try? JSONDecoder().decode(AdvisorSettings.self, from: $0) } ?? AdvisorSettings()
         mockProfile = UserDefaults.standard.string(forKey: "mockProfile").flatMap(MockProfile.init(rawValue:))
+        refreshAdvisorKeyStatus()
     }
 
     var advice: VitalityAdvice {
         SafetyGuardrail.alert(for: snapshot.feeling) ?? cloudAdvice ?? LocalAdvisor.advice(for: snapshot)
+    }
+
+    var decisionUnavailableMessage: String? {
+        if mockProfile != nil { return "请前往设置关闭模拟数据。" }
+        if !settings.allowsSending || !settings.allowsSendingUserInput { return "请前往设置开启两项 AI 发送授权。" }
+        if !hasAdvisorKey { return "请前往设置填写 API Key。" }
+        return nil
     }
 
     var canRefreshInBackground: Bool {
@@ -99,6 +119,7 @@ final class AssessmentStore {
     }
 
     func refreshForeground() async {
+        refreshAdvisorKeyStatus()
         let read = await refreshLocal()
         guard read, !Task.isCancelled, !isSelfChecking, adviceTask == nil,
               UIApplication.shared.applicationState == .active else { return }
@@ -148,6 +169,7 @@ final class AssessmentStore {
         healthTaskID = UUID()
         cancelSelfCheck()
         cancelAdvice()
+        clearDecision()
         mockProfile = profile
         defaults.set(profile?.rawValue, forKey: "mockProfile")
         mockHistory = AssessmentHistory()
@@ -178,6 +200,7 @@ final class AssessmentStore {
         }
         cancelSelfCheck()
         cancelAdvice()
+        clearDecision()
         baselineDay = nil
         updateAssessment(context: snapshot.context, feeling: snapshot.feeling, at: now, calendar: calendar)
         updateTrend(at: now, calendar: calendar)
@@ -189,12 +212,14 @@ final class AssessmentStore {
     func reportUnwell() {
         cancelSelfCheck()
         cancelAdvice()
+        clearDecision()
         updateAssessment(context: snapshot.context, feeling: .unwell)
     }
 
     func runSelfCheck(context: ActivityContext, feeling: Feeling, note: String? = nil) {
         cancelSelfCheck()
         cancelAdvice()
+        clearDecision()
         updateAssessment(context: context, feeling: feeling)
         let record = recordSelfCheck(note: note)
         guard feeling != .unwell else { return }
@@ -232,14 +257,82 @@ final class AssessmentStore {
         let encoded = try JSONEncoder().encode(updated)
         if !key.isEmpty { try AdvisorKeychain.save(key, for: endpoint) }
         if updated != settings || !key.isEmpty { cancelAdvice() }
+        clearDecision()
         defaults.set(encoded, forKey: "advisorSettings")
         settings = updated
+        refreshAdvisorKeyStatus()
     }
 
     func removeKey(for baseURL: String) throws {
         let endpoint = try AdvisorSettings.endpoint(for: baseURL)
         try AdvisorKeychain.remove(for: endpoint)
         if endpoint == (try? AdvisorSettings.endpoint(for: settings.baseURL)) { cancelAdvice() }
+        clearDecision()
+        refreshAdvisorKeyStatus()
+    }
+
+    func askDecision(_ question: String) {
+        let question = DecisionPrompt.normalizedQuestion(question)
+        guard !question.isEmpty else { return }
+        clearDecision()
+        guard mockProfile == nil, SafetyGuardrail.alert(for: snapshot.feeling) == nil, snapshot.score != nil,
+              settings.allowsSending, settings.allowsSendingUserInput,
+              UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+
+        let provider: DeepSeekDirectProvider
+        do {
+            guard let configured = try settings.provider() else {
+                hasAdvisorKey = false
+                return
+            }
+            provider = configured
+        } catch {
+            decisionState = .failed(error.localizedDescription)
+            return
+        }
+
+        let id = decisionID
+        let input = snapshot
+        let consent = AdvisorConsent(granted: settings.allowsSending)
+        let allowsSendingUserInput = settings.allowsSendingUserInput
+        decisionSnapshot = input
+        decisionState = .loading(question: question)
+        decisionTask = Task { [weak self] in
+            let result: Result<DecisionAdvice, Error>
+            do {
+                result = .success(try await DecisionService.evaluate(input, question: question, provider: provider,
+                                                                    consent: consent, allowsSendingUserInput: allowsSendingUserInput))
+            } catch {
+                result = .failure(error)
+            }
+            guard let self, decisionID == id, !Task.isCancelled else { return }
+            decisionTask = nil
+            guard canApplyDecision(from: input, to: snapshot), UIApplication.shared.isProtectedDataAvailable else {
+                clearDecision()
+                return
+            }
+            switch result {
+            case .success(let advice):
+                decisionState = .loaded(question: question, advice: advice)
+            case .failure(let error):
+                decisionState = .failed((error as? DecisionError)?.localizedDescription ?? requestMessage(for: error))
+            }
+        }
+    }
+
+    func clearDecision() {
+        decisionTask?.cancel()
+        decisionTask = nil
+        decisionID = UUID()
+        decisionSnapshot = nil
+        decisionState = .idle
+    }
+
+    private func refreshAdvisorKeyStatus() {
+        let endpoint = try? AdvisorSettings.endpoint(for: settings.baseURL)
+        hasAdvisorKey = endpoint.flatMap { try? AdvisorKeychain.read(for: $0) } != nil
+        if !hasAdvisorKey, decisionSnapshot != nil { clearDecision() }
     }
 
     private func refreshAfterObservation() async {
@@ -282,6 +375,7 @@ final class AssessmentStore {
             }
             guard UIApplication.shared.isProtectedDataAvailable else {
                 healthStatus = .protectedData
+                clearDecision()
                 updateAssessment(context: snapshot.context, feeling: snapshot.feeling, at: now, calendar: calendar)
                 return false
             }
@@ -340,6 +434,7 @@ final class AssessmentStore {
             baseline: baseline, profile: userProfile, at: now, calendar: calendar
         )
         if let advisedSnapshot, !canApplyAdvice(from: advisedSnapshot, to: updated) { cancelAdvice() }
+        if let decisionSnapshot, !canApplyDecision(from: decisionSnapshot, to: updated) { clearDecision() }
         self.sleep = sleep
         snapshot = updated
     }
@@ -351,6 +446,19 @@ final class AssessmentStore {
                 current.evidence.contains {
                     $0.metric == old.metric && $0.dimension == old.dimension
                         && $0.influence > 0 && $0.freshness == old.freshness
+                }
+            }
+    }
+
+    private func canApplyDecision(from original: VitalitySnapshot, to current: VitalitySnapshot) -> Bool {
+        Calendar.current.isDate(original.assessedAt, inSameDayAs: current.assessedAt)
+            && original.subscores == current.subscores
+            && original.nightGate.activeMetrics == current.nightGate.activeMetrics
+            && canApplyAdvice(from: original, to: current)
+            && original.evidence.filter { $0.influence > 0 }.allSatisfy { old in
+                current.evidence.contains {
+                    $0.metric == old.metric && $0.dimension == old.dimension
+                        && $0.influence > 0 && $0.sampledAt == old.sampledAt
                 }
             }
     }

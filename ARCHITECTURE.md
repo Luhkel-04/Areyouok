@@ -20,7 +20,7 @@ Packages/AreyouokCore/
 │   ├── Baseline/            MetricAggregation、PopulationReference、PersonalBaselineEngine、PersonalBaseline
 │   ├── Scoring/             HeartbeatRMSSD、Freshness、LocalVitalityEngine、VitalitySnapshot
 │   ├── Safety/              SafetyGuardrail
-│   ├── Advice/              LocalAdvisor、AdvisorSummary、AdvisorPrompt、AdvisorService、历史记录模型
+│   ├── Advice/              LocalAdvisor、AdvisorSummary、AdvisorService、DecisionAdvisor、历史记录模型
 │   └── Color/               OKLCHColorInterpolator、SRGBColor
 └── Tests/AreyouokCoreTests/  固定输入、引擎与服务测试、XCTest 性能测量
 ```
@@ -42,7 +42,7 @@ Packages/AreyouokCore/
 1. `HealthKitDataSource` 请求只读权限，可用出生日期当场计算年龄段和是否满 65 岁，并读取生理性别。睡眠先合并区间，选择分期覆盖最长的来源，再选每个醒来日的主要睡眠。一般夜间读数按实际睡着区间分类，明确的觉醒间隙排除。缺该夜睡眠资料时按常规入睡至起床时间估算，未配置时使用本地 00:00–06:00。睡眠腕温保留其系统指标语义。HRV 使用主要睡眠的起止时间并扣除明确觉醒段，分期间未标注的间隙也可覆盖读数。iOS 27 起读取原生 RMSSD，已有用户可在设置中补请求读取权限。原生已覆盖的五分钟窗口优先，未覆盖的窗口可从 `HKHeartbeatSeriesQueryDescriptor` 返回的逐跳记录补充。Core 的 `HeartbeatRMSSD` 仅使用连续有效的相邻 RR 差分，以五分钟为单位合并平方和。全夜无可用 RMSSD 时采用夜间 SDNN。
 2. `AssessmentStore` 在本机保存年龄段和生理性别的手动覆盖及可选作息。选择跟随苹果健康时，每次健康刷新解析可用档案，缺失项使用中性值。更改档案时立即重算基线、分数和本地建议。作息更改会重新分类内存中的健康样本，并发起本地补读以更新逐跳 RMSSD。出生日期和精确年龄不落盘，档案、作息、基线真实中位数和漂移标记不进入 `AdvisorSummary`。单项失败会出现在 HealthKit 诊断中。锁屏保护期间保留内存中的样本，解锁或回前台补读。前台每分钟重算已读样本的新鲜度。
 3. `HKObserverQuery` 和系统调度的 `BGAppRefreshTask` 都只刷新本地结果。前台 04:00–12:00 读到更新的夜间样本时，可每天请求一次晨间解读。其他前台自动请求要求距上次请求至少 60 分钟，且总分、底盘或实际修正相差至少 8 分，或夜间门控状态变化，或同一有效指标的偏离量变化至少一个波动尺度。首次在晨间窗口外运行时记录比较起点。用户主动自查可立即请求。
-4. 深度解读需要打开授权，并为当前 HTTPS 地址配置 API Key。Keychain 使用仅本机、解锁后可读的条目，按补全后的请求地址存取。`DeepSeekDirectProvider` 仅发送 `AdvisorPrompt` 和模型所需的请求字段，使用 12 秒超时，避免因重定向把摘要或凭据带到其他地址。无凭据、断网、超时和无效回复均由本地建议接续。
+4. 深度解读需要打开授权，并为当前 HTTPS 地址配置 API Key。Keychain 使用仅本机、解锁后可读的条目，按补全后的请求地址存取。`DeepSeekDirectProvider` 为解读与决策共用 HTTPS 请求通道，使用 12 秒超时并拒绝重定向。解读异常时由本地建议接续，决策异常时在卡片内提示。
 5. 选择明显不适时，`AssessmentStore` 立即应用护栏并取消正在排队或等待的自查解读。异步回复同时校验请求身份、当前场景与体感，以及评分依据是否仍匹配。切换数据源、撤销授权或更改服务设置也会使旧回复失效。
 6. `AssessmentHistoryStore` 在应用容器中保存最近 14 天每天最新的有效分数和最近 90 天的自查记录。旧记录按原分数读取。AI 节流参考新增可选字段，旧文件可按已有总分和偏离量读取。文件采用设备锁屏保护并排除在系统备份之外。模拟数据留在内存中，复用本地评分与界面流程。
 
@@ -52,3 +52,4 @@ Packages/AreyouokCore/
 2. `AdvisorSettings` 在本机分别保存健康摘要与用户输入授权，旧记录缺少 `allowsSendingUserInput` 时按关闭读取。设置页在健康摘要关闭时禁用用户输入开关。任一授权的保存值发生变化，`AssessmentStore` 会取消当前 AI 任务并使该请求的旧回复失效。
 3. Core 的 `DailyAssessment` 和 `SelfCheckRecord` 增加评分拆解等可选字段，旧历史 JSON 直接解码。iPhone 仍负责读写受保护的历史文件。自查提交时先保存本机记录，健康数据刷新和标签回写使用同一个记录 ID。
 4. 双授权开启时，`AdvisorSummary` 从本次随口记截取前 100 字并识别白名单短语。Prompt 将短语作为独立定界的数据。分数与体感有反差时，可随健康摘要发送近 7 个本地日的最多 14 条摘要，内容限于相对天数、场景、体感、分数与白名单标签。明显不适直接走本地护栏。未填体感时保持可用维度选择流程。
+5. `DecisionService` 检查护栏、可用分数和双授权，发送当前摘要与独立定界的问题，接收 `DecisionAdvice`。当前摘要不携带随口记或历史记录。iPhone 通过独立任务和请求 ID 管理单轮回复，使用当前评分依据复核异步结果。提问与回复仅保存在本次界面状态中。

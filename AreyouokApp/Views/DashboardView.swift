@@ -3,7 +3,11 @@ import AreyouokCore
 
 struct DashboardView: View {
     let store: AssessmentStore
+    let openSettings: () -> Void
+    @Environment(\.isDockHidden) private var isDockHidden
+    @FocusState private var decisionFocused: Bool
     @State private var showingCheck = false
+    @State private var question = ""
 
     private var palette: SRGBColor { OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0)) }
     private var ink: Color { palette.prefersDarkText ? .black : .white }
@@ -19,6 +23,9 @@ struct DashboardView: View {
                         .font(.footnote.weight(.semibold))
                 }
                 hero
+                if store.snapshot.feeling != .unwell, store.snapshot.score != nil {
+                    decisionCard
+                }
                 if let message = store.healthStatus.message {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(message, systemImage: "heart.text.square")
@@ -49,6 +56,16 @@ struct DashboardView: View {
         }
         .foregroundStyle(ink)
         .refreshable { await store.refreshForeground() }
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: decisionFocused) { _, focused in
+            isDockHidden.wrappedValue = focused
+        }
+        .onDisappear {
+            if decisionFocused {
+                decisionFocused = false
+                isDockHidden.wrappedValue = false
+            }
+        }
         .navigationTitle("身体活力")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -56,6 +73,113 @@ struct DashboardView: View {
             SelfCheckView(store: store)
         }
         .tint(Color(red: 0.15, green: 0.27, blue: 0.23))
+    }
+
+    private var decisionCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("拿不准接下来的安排？")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if let message = store.decisionUnavailableMessage {
+                Button(action: openSettings) {
+                    Label(message, systemImage: "arrow.up.right")
+                        .labelStyle(.titleAndIcon)
+                        .font(.subheadline)
+                }
+                .buttonStyle(.plain)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(DecisionQuickPrompts.suggestions(for: store.snapshot), id: \.self) { prompt in
+                            Button { sendDecision(prompt) } label: {
+                                Text(prompt)
+                                    .font(.footnote)
+                                    .fixedSize()
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .background(ink.opacity(palette.cardOpacity), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                HStack {
+                    TextField("输入一句安排", text: Binding(get: { question }, set: {
+                        question = String($0.prefix(DecisionPrompt.characterLimit))
+                    }))
+                    .focused($decisionFocused)
+                    .submitLabel(.send)
+                    .onSubmit { sendDecision(question) }
+                    Button { sendDecision(question) } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.title2)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(DecisionPrompt.normalizedQuestion(question).isEmpty)
+                    .accessibilityLabel("发送提问")
+                }
+                .padding(.leading, 12)
+                .background(ink.opacity(palette.cardOpacity * 0.7), in: RoundedRectangle(cornerRadius: 12))
+                decisionReply
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ink.opacity(palette.cardOpacity * 0.55), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    @ViewBuilder private var decisionReply: some View {
+        switch store.decisionState {
+        case .idle:
+            EmptyView()
+        case .loading(let question):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(question).font(.subheadline)
+                HStack {
+                    ProgressView("正在判断这个安排…").font(.footnote)
+                    Spacer()
+                    Button("取消") { store.clearDecision() }.font(.footnote)
+                }
+            }
+        case .loaded(let question, let advice):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(question).font(.subheadline)
+                HStack {
+                    Text(decisionTitle(advice.verdict))
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(ink.opacity(palette.cardOpacity), in: Capsule())
+                    Spacer()
+                    Button("收起") { store.clearDecision() }.font(.footnote)
+                }
+                Text(advice.reason).font(.subheadline)
+                Text(advice.suggestion).font(.subheadline.weight(.medium))
+            }
+        case .failed(let message):
+            HStack {
+                Text(message).font(.footnote)
+                Spacer()
+                Button("收起") { store.clearDecision() }.font(.footnote)
+            }
+        }
+    }
+
+    private func decisionTitle(_ verdict: DecisionVerdict) -> String {
+        switch verdict {
+        case .go: "放行"
+        case .modify: "建议降强度"
+        case .skip: "建议跳过"
+        }
+    }
+
+    private func sendDecision(_ text: String) {
+        guard !DecisionPrompt.normalizedQuestion(text).isEmpty else { return }
+        decisionFocused = false
+        store.askDecision(text)
     }
 
     private var hero: some View {

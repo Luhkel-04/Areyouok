@@ -59,12 +59,7 @@ public enum AdvisorService {
     }
 
     private static func decodedAdvice(_ response: String, for snapshot: VitalitySnapshot) -> VitalityAdvice? {
-        var json = response.trimmingCharacters(in: .whitespacesAndNewlines)
-        if json.hasPrefix("```"), json.hasSuffix("```"), let newline = json.firstIndex(of: "\n") {
-            let body = json[json.index(after: newline)...]
-            json = String(body.dropLast(3))
-        }
-        let data = Data(json.utf8)
+        let data = advisorJSONData(response)
         if snapshot.feeling == .unreported {
             struct Focus: Decodable { let focus: Dimension }
             guard let focus = try? JSONDecoder().decode(Focus.self, from: data).focus,
@@ -81,4 +76,12 @@ public enum AdvisorService {
         }
         return advice
     }
+}
+
+func advisorJSONData(_ response: String) -> Data {
+    let json = response.trimmingCharacters(in: .whitespacesAndNewlines)
+    if json.hasPrefix("```"), json.hasSuffix("```"), let newline = json.firstIndex(where: \.isNewline) {
+        return Data(json[json.index(after: newline)...].dropLast(3).utf8)
+    }
+    return Data(json.utf8)
 }
