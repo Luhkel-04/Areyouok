@@ -5,6 +5,7 @@ import AreyouokCore
 struct HistoryView: View {
     let store: AssessmentStore
     @State private var days = 7
+    @State private var selectedCheck: SelfCheckRecord?
 
     private var domain: ClosedRange<Date> {
         let calendar = Calendar.current
@@ -64,16 +65,23 @@ struct HistoryView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(store.selfChecks) { entry in
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(entry.context.title) · \(entry.feeling.title)")
-                            Text(entry.date.formatted(date: .abbreviated, time: .shortened))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                    if entry.note != nil {
+                        Button {
+                            selectedCheck = entry
+                        } label: {
+                            HStack {
+                                checkRow(entry)
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
                         }
-                        Spacer()
-                        if let score = entry.score { Text("\(score) 分").monospacedDigit() }
-                        else { Text("数据不足").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("查看随口记详情")
+                    } else {
+                        checkRow(entry)
                     }
                 }
             }
@@ -83,5 +91,59 @@ struct HistoryView: View {
         }
         .navigationTitle("趋势与记录")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $selectedCheck) { selected in
+            let entry = store.selfChecks.first(where: { $0.id == selected.id }) ?? selected
+            if let note = entry.note {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            checkRow(entry)
+                            Text(note).textSelection(.enabled)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(24)
+                    }
+                    .navigationTitle("随口记")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("关闭") { selectedCheck = nil }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func checkRow(_ entry: SelfCheckRecord) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(entry.context.title) · \(entry.feeling.title)")
+                    Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let score = entry.score { Text("\(score) 分").monospacedDigit() }
+                else { Text("数据不足").foregroundStyle(.secondary) }
+            }
+            if let tags = entry.tags, !tags.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { tagPills(tags) }
+                    VStack(alignment: .leading, spacing: 6) { tagPills(tags) }
+                }
+            }
+        }
+    }
+
+    private func tagPills(_ tags: [String]) -> some View {
+        ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
+            Text(tag)
+                .font(.caption)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(.quaternary, in: Capsule())
+        }
     }
 }

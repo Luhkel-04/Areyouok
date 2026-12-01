@@ -20,7 +20,7 @@ Packages/AreyouokCore/
 │   ├── Baseline/            MetricAggregation、PopulationReference、PersonalBaselineEngine、PersonalBaseline
 │   ├── Scoring/             HeartbeatRMSSD、Freshness、LocalVitalityEngine、VitalitySnapshot
 │   ├── Safety/              SafetyGuardrail
-│   ├── Advice/              LocalAdvisor、AdvisorSummary、AdvisorPrompt、AdvisorService 与协议
+│   ├── Advice/              LocalAdvisor、AdvisorSummary、AdvisorPrompt、AdvisorService、历史记录模型
 │   └── Color/               OKLCHColorInterpolator、SRGBColor
 └── Tests/AreyouokCoreTests/  固定输入、引擎与服务测试、XCTest 性能测量
 ```
@@ -49,4 +49,6 @@ Packages/AreyouokCore/
 ## 4. iPhone 页面与 AI 授权
 
 1. `AreyouokApp` 把同一个 `AssessmentStore` 交给 `RootTabView`，后者为今日、趋势、设置各持有一个 `NavigationStack`。自查由今日页以 `.sheet` 打开。悬浮 Dock 使用底部安全区为滚动内容留空间，输入视图可通过环境中的 `isDockHidden` 控制焦点期间的显示状态。
-2. `AdvisorSettings` 在本机分别保存健康摘要与用户输入授权，旧记录缺少 `allowsSendingUserInput` 时按关闭读取。设置页在健康摘要关闭时禁用用户输入开关。任一授权的保存值发生变化，`AssessmentStore` 会取消当前 AI 任务并使该请求的旧回复失效。当前远端数据仍来自 `AdvisorSummary`。后续接入提问与随口记时，发送前须同时检查两项已保存的授权。
+2. `AdvisorSettings` 在本机分别保存健康摘要与用户输入授权，旧记录缺少 `allowsSendingUserInput` 时按关闭读取。设置页在健康摘要关闭时禁用用户输入开关。任一授权的保存值发生变化，`AssessmentStore` 会取消当前 AI 任务并使该请求的旧回复失效。
+3. Core 的 `DailyAssessment` 和 `SelfCheckRecord` 增加评分拆解等可选字段，旧历史 JSON 直接解码。iPhone 仍负责读写受保护的历史文件。自查提交时先保存本机记录，健康数据刷新和标签回写使用同一个记录 ID。
+4. 双授权开启时，`AdvisorSummary` 从本次随口记截取前 100 字并识别白名单短语。Prompt 将短语作为独立定界的数据。分数与体感有反差时，可随健康摘要发送近 7 个本地日的最多 14 条摘要，内容限于相对天数、场景、体感、分数与白名单标签。明显不适直接走本地护栏。未填体感时保持可用维度选择流程。

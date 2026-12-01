@@ -102,7 +102,7 @@ final class AssessmentStore {
         let read = await refreshLocal()
         guard read, !Task.isCancelled, !isSelfChecking, adviceTask == nil,
               UIApplication.shared.applicationState == .active else { return }
-        requestAdvice(explicit: false)
+        requestAdvice()
     }
 
     func refreshInBackground() async -> Bool {
@@ -192,15 +192,14 @@ final class AssessmentStore {
         updateAssessment(context: snapshot.context, feeling: .unwell)
     }
 
-    func runSelfCheck(context: ActivityContext, feeling: Feeling) {
+    func runSelfCheck(context: ActivityContext, feeling: Feeling, note: String? = nil) {
         cancelSelfCheck()
         cancelAdvice()
         updateAssessment(context: context, feeling: feeling)
-        if feeling == .unwell {
-            recordSelfCheck()
-            return
-        }
+        let record = recordSelfCheck(note: note)
+        guard feeling != .unwell else { return }
 
+        let submittedSettings = settings
         isSelfChecking = true
         let id = selfCheckID
         selfCheckTask = Task { [weak self] in
@@ -209,8 +208,16 @@ final class AssessmentStore {
             guard id == selfCheckID, !Task.isCancelled else { return }
             isSelfChecking = false
             selfCheckTask = nil
-            recordSelfCheck()
-            if read { requestAdvice(explicit: true) }
+            if read {
+                let updated = snapshot
+                updateSelfCheck(id: record.id) {
+                    $0.score = updated.score
+                    $0.morningBase = updated.morningBase
+                    $0.intradayDelta = updated.score == nil ? nil : updated.intradayDelta
+                }
+                let note = submittedSettings == settings ? record.note : nil
+                requestAdvice(recordID: record.id, userNote: note)
+            }
         }
     }
 
@@ -267,6 +274,7 @@ final class AssessmentStore {
             result = MockHealthDataSource.load(profile, at: now, calendar: calendar)
         } else {
             loadHistoryIfNeeded()
+            if historyNeedsSave { saveHistory(at: now) }
             guard health.isAvailable else { healthStatus = .unavailable; return false }
             guard defaults.bool(forKey: "didRequestHealthAccess") else {
                 if healthStatus != .failed { healthStatus = .needsPermission }
@@ -310,8 +318,8 @@ final class AssessmentStore {
         if mockProfile != nil {
             updateMockTrend(at: now, calendar: calendar)
         } else {
-            if let score = snapshot.score {
-                history.recordDaily(score: score, at: now, calendar: calendar)
+            if let record = DailyAssessment(snapshot: snapshot, at: now) {
+                history.recordDaily(record, calendar: calendar)
                 historyNeedsSave = true
             }
             if historyNeedsSave { saveHistory(at: now) }
@@ -347,7 +355,8 @@ final class AssessmentStore {
             }
     }
 
-    private func requestAdvice(explicit: Bool) {
+    private func requestAdvice(recordID: UUID? = nil, userNote: String? = nil) {
+        let explicit = recordID != nil
         guard mockProfile == nil, snapshot.feeling != .unwell, snapshot.score != nil,
               settings.allowsSending, adviceTask == nil, explicit || historyLoaded,
               UIApplication.shared.applicationState == .active,
@@ -386,6 +395,9 @@ final class AssessmentStore {
         let input = snapshot
         advisedSnapshot = input
         let consent = AdvisorConsent(granted: settings.allowsSending)
+        let permittedNote = settings.allowsSendingUserInput ? userNote : nil
+        let recentChecks = AdvisorSummary.hasScoreFeelingMismatch(score: input.score, feeling: input.feeling)
+            ? recentCheckSummaries(excluding: recordID, at: now, calendar: calendar) : nil
         cloudAdvice = nil
         adviceStatus = .loading
         history.lastRequestAt = now
@@ -396,7 +408,8 @@ final class AssessmentStore {
         }
         saveHistory(at: now)
         adviceTask = Task { [weak self] in
-            let result = await AdvisorService.evaluate(input, provider: provider, consent: consent)
+            let result = await AdvisorService.evaluate(input, provider: provider, consent: consent,
+                                                       userNote: permittedNote, recentChecks: recentChecks)
             guard let self, adviceID == id, !Task.isCancelled else { return }
             adviceTask = nil
             guard canApplyAdvice(from: input, to: snapshot) else { cancelAdvice(); return }
@@ -404,6 +417,9 @@ final class AssessmentStore {
             case .local:
                 adviceStatus = .local(nil)
             case .provider:
+                if let recordID, let tags = result.advice.extractedTags {
+                    updateSelfCheck(id: recordID) { $0.tags = tags }
+                }
                 cloudAdvice = result.advice
                 adviceStatus = .remote
             case .invalidResponse:
@@ -439,10 +455,15 @@ final class AssessmentStore {
         isSelfChecking = false
     }
 
-    private func recordSelfCheck() {
+    private func recordSelfCheck(note: String?) -> SelfCheckRecord {
         let now = Date()
+        let note = note.flatMap { text in
+            let limited = String(text.prefix(SelfCheckNote.characterLimit))
+            return limited.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : limited
+        }
         let record = SelfCheckRecord(id: UUID(), date: now, context: snapshot.context, feeling: snapshot.feeling,
-                                     score: snapshot.score)
+                                     score: snapshot.score, note: note, morningBase: snapshot.morningBase,
+                                     intradayDelta: snapshot.score == nil ? nil : snapshot.intradayDelta)
         if mockProfile == nil {
             loadHistoryIfNeeded()
             history.checks.append(record)
@@ -450,6 +471,29 @@ final class AssessmentStore {
         } else {
             mockHistory.checks.append(record)
         }
+        return record
+    }
+
+    private func updateSelfCheck(id: UUID, update: (inout SelfCheckRecord) -> Void) {
+        if mockProfile != nil {
+            if let index = mockHistory.checks.firstIndex(where: { $0.id == id }) {
+                update(&mockHistory.checks[index])
+            }
+        } else if let index = history.checks.firstIndex(where: { $0.id == id }) {
+            update(&history.checks[index])
+            saveHistory(at: Date())
+        }
+    }
+
+    private func recentCheckSummaries(excluding id: UUID?, at now: Date, calendar: Calendar) -> [RecentCheckSummary] {
+        let today = calendar.startOfDay(for: now)
+        return Array(history.checks.sorted { $0.date > $1.date }.lazy.compactMap { record -> RecentCheckSummary? in
+            guard record.id != id, record.date <= now,
+                  let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: record.date), to: today).day,
+                  (0..<7).contains(days) else { return nil }
+            return .init(daysAgo: days, context: record.context, feeling: record.feeling, score: record.score,
+                         tags: record.tags ?? [])
+        }.prefix(14))
     }
 
     private func loadHistoryIfNeeded() {
@@ -457,7 +501,7 @@ final class AssessmentStore {
         do {
             var saved = try historyFile.load()
             saved.checks.append(contentsOf: history.checks)
-            for day in history.daily { saved.recordDaily(score: day.score, at: day.date, calendar: .current) }
+            for day in history.daily { saved.recordDaily(day, calendar: .current) }
             history = saved
             history.trim(at: Date(), calendar: .current)
             historyLoaded = true
@@ -492,7 +536,7 @@ final class AssessmentStore {
             let result = LocalVitalityEngine.assess(AssessmentInput(samples: data.samples, mainSleep: data.latestSleep(at: sampledAt)?.interval),
                                                     baseline: baseline,
                                                     profile: userProfile, at: sampledAt, calendar: calendar)
-            return result.score.map { DailyAssessment(date: sampledAt, score: $0) }
+            return DailyAssessment(snapshot: result, at: sampledAt)
         }
     }
 }

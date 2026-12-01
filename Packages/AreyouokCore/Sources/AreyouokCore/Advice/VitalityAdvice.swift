@@ -9,6 +9,42 @@ public struct VitalityAdvice: Codable, Equatable, Sendable {
     public let keyDrivers: [String]
     public let cautionLevel: CautionLevel
     public let dataConfidenceNote: String
+    public internal(set) var extractedTags: [String]?
+    public internal(set) var mismatchInsight: String?
+}
+
+extension VitalityAdvice {
+    private struct TagValue: Decodable {
+        let text: String?
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            text = try? value.decode(String.self)
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        headline = try values.decode(String.self, forKey: .headline)
+        summary = try values.decode(String.self, forKey: .summary)
+        actionAdvice = try values.decode([String].self, forKey: .actionAdvice)
+        keyDrivers = try values.decode([String].self, forKey: .keyDrivers)
+        cautionLevel = try values.decode(CautionLevel.self, forKey: .cautionLevel)
+        dataConfidenceNote = try values.decode(String.self, forKey: .dataConfidenceNote)
+
+        let candidates = (try? values.decode([TagValue].self, forKey: .extractedTags)) ?? []
+        var tags: [String] = []
+        for candidate in candidates {
+            guard let tag = candidate.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !tag.isEmpty, tag.count <= 8, !tag.contains(where: \.isNewline), !tags.contains(tag) else { continue }
+            tags.append(tag)
+            if tags.count == 3 { break }
+        }
+        extractedTags = tags.isEmpty ? nil : tags
+        let insight = (try? values.decode(String.self, forKey: .mismatchInsight))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        mismatchInsight = insight.flatMap { $0.isEmpty ? nil : String($0.prefix(160)) }
+    }
 }
 
 public enum LocalAdvisor {

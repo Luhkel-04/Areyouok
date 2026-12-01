@@ -110,6 +110,15 @@ struct DashboardView: View {
                         .foregroundStyle(ink.opacity(0.73))
                     adviceStatus
                 }
+                if let insight = store.advice.mismatchInsight, !insight.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("体感与分数有反差").font(.subheadline.weight(.semibold))
+                        Text(insight).font(.subheadline)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ink.opacity(palette.cardOpacity * 0.6), in: RoundedRectangle(cornerRadius: 12))
+                }
             }
 
             Button {

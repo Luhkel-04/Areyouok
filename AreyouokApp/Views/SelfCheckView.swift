@@ -6,6 +6,9 @@ struct SelfCheckView: View {
     let store: AssessmentStore
     @State private var context: ActivityContext = .other
     @State private var feeling: Feeling = .unreported
+    @State private var note = ""
+    @FocusState private var noteFocused: Bool
+    @ScaledMetric(relativeTo: .footnote) private var chipWidth = 87.0
 
     var body: some View {
         NavigationStack {
@@ -23,12 +26,18 @@ struct SelfCheckView: View {
                 Section("现在的感觉") {
                     Picker("体感", selection: Binding(get: { feeling }, set: { selection in
                         feeling = selection
-                        if selection == .unwell { store.reportUnwell() }
+                        if selection == .unwell {
+                            noteFocused = false
+                            store.reportUnwell()
+                        }
                     })) {
                         ForEach(feelingOptions, id: \.self) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
+                }
+                if feeling != .unwell {
+                    noteSection
                 }
                 if store.snapshot.suggestsBreathingCheck && feeling != .unwell {
                     Section {
@@ -44,7 +53,7 @@ struct SelfCheckView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
-                        store.runSelfCheck(context: context, feeling: feeling)
+                        store.runSelfCheck(context: context, feeling: feeling, note: note)
                         dismiss()
                     }
                     .fontWeight(.semibold)
@@ -53,6 +62,42 @@ struct SelfCheckView: View {
             .onAppear {
                 context = store.snapshot.context
                 feeling = store.snapshot.feeling
+            }
+        }
+    }
+
+    private var noteSection: some View {
+        Section {
+            TextField("刚刚发生了什么？", text: Binding(get: { note }, set: {
+                note = String($0.prefix(SelfCheckNote.characterLimit))
+            }), axis: .vertical)
+            .lineLimit(1...3)
+            .focused($noteFocused)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: chipWidth), spacing: 8)], alignment: .leading, spacing: 8) {
+                ForEach(SelfCheckNote.quickPhrases, id: \.self) { phrase in
+                    Button {
+                        let separator = note.isEmpty ? "" : "、"
+                        note += separator + phrase
+                    } label: {
+                        Text(phrase)
+                            .font(.footnote)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 44)
+                            .background(.quaternary, in: Capsule())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(note.contains(phrase) || note.count + phrase.count + (note.isEmpty ? 0 : 1) > SelfCheckNote.characterLimit)
+                }
+            }
+        } header: {
+            Text("顺口记一句（可选）")
+        } footer: {
+            if store.mockProfile == nil, store.settings.allowsSending, store.settings.allowsSendingUserInput {
+                Text(feeling == .unreported
+                     ? "目前仅保存在本机。选择「状态正常」或「有点疲惫」后，识别到的通用短语可用于本次解读与提取标签。"
+                     : "原文留在本机。识别到的通用短语可用于本次解读与提取标签。")
+            } else {
+                Text("仅保存在本机记录中，不会上传。")
             }
         }
     }

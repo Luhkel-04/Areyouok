@@ -23,20 +23,24 @@ public struct AdvisorEvaluation: Sendable {
 
 public enum AdvisorService {
     public static func advice(for snapshot: VitalitySnapshot, provider: (any VitalityAdvisorProvider)?,
-                              consent: any HealthDataPrivacyConsentManager) async -> VitalityAdvice {
-        await evaluate(snapshot, provider: provider, consent: consent).advice
+                              consent: any HealthDataPrivacyConsentManager, userNote: String? = nil,
+                              recentChecks: [RecentCheckSummary]? = nil) async -> VitalityAdvice {
+        await evaluate(snapshot, provider: provider, consent: consent, userNote: userNote, recentChecks: recentChecks).advice
     }
 
     public static func evaluate(_ snapshot: VitalitySnapshot, provider: (any VitalityAdvisorProvider)?,
-                                consent: any HealthDataPrivacyConsentManager) async -> AdvisorEvaluation {
+                                consent: any HealthDataPrivacyConsentManager, userNote: String? = nil,
+                                recentChecks: [RecentCheckSummary]? = nil) async -> AdvisorEvaluation {
         let local = LocalAdvisor.advice(for: snapshot)
         guard local.cautionLevel != .safetyAlert, snapshot.score != nil, let provider,
               await consent.allowsSendingHealthSummary(), !Task.isCancelled else {
             return .init(advice: local, source: .local)
         }
         do {
-            let response = try await provider.response(for: AdvisorSummary(snapshot))
-            if let advice = decodedAdvice(response, for: snapshot) {
+            let summary = AdvisorSummary(snapshot, userNote: userNote, recentChecks: recentChecks)
+            let response = try await provider.response(for: summary)
+            if var advice = decodedAdvice(response, for: snapshot) {
+                if summary.userNote == nil { advice.extractedTags = nil }
                 return .init(advice: advice, source: .provider)
             }
             return .init(advice: local, source: .invalidResponse)
@@ -67,11 +71,14 @@ public enum AdvisorService {
                   snapshot.presentationValue(for: focus) != nil else { return nil }
             return LocalAdvisor.sensorSummary(snapshot, focus: focus)
         }
-        guard let advice = try? JSONDecoder().decode(VitalityAdvice.self, from: data),
+        guard var advice = try? JSONDecoder().decode(VitalityAdvice.self, from: data),
               !advice.actionAdvice.isEmpty,
               ([advice.headline, advice.summary, advice.dataConfidenceNote] + advice.actionAdvice + advice.keyDrivers)
                 .allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         else { return nil }
+        if !AdvisorSummary.hasScoreFeelingMismatch(score: snapshot.score, feeling: snapshot.feeling) {
+            advice.mismatchInsight = nil
+        }
         return advice
     }
 }

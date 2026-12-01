@@ -1,18 +1,13 @@
 import Foundation
 import AreyouokCore
 
-struct DailyAssessment: Codable, Identifiable {
-    let date: Date
-    let score: Int
-    var id: Date { date }
-}
-
-struct SelfCheckRecord: Codable, Identifiable {
-    let id: UUID
-    let date: Date
-    let context: ActivityContext
-    let feeling: Feeling
-    let score: Int?
+extension DailyAssessment {
+    init?(snapshot: VitalitySnapshot, at date: Date) {
+        guard let score = snapshot.score else { return nil }
+        self.init(date: date, score: score, morningBase: snapshot.morningBase, intradayDelta: snapshot.intradayDelta,
+                  nightGateActive: snapshot.nightGate.isActive, sleepScore: snapshot.subscores[.sleep],
+                  nightVitalsScore: snapshot.subscores[.nightVitals])
+    }
 }
 
 struct AdviceReference: Codable {
@@ -87,9 +82,11 @@ struct AssessmentHistory: Codable {
     var lastMorningAt: Date?
     var lastMorningSample: Date?
 
-    mutating func recordDaily(score: Int, at now: Date, calendar: Calendar) {
-        daily.removeAll { calendar.isDate($0.date, inSameDayAs: now) }
-        daily.append(.init(date: now, score: score))
+    mutating func recordDaily(_ record: DailyAssessment, calendar: Calendar) {
+        let sameDay = { (existing: DailyAssessment) in calendar.isDate(existing.date, inSameDayAs: record.date) }
+        let later = daily.filter { sameDay($0) && $0.date > record.date }.max { $0.date < $1.date }
+        daily.removeAll(where: sameDay)
+        daily.append(later ?? record)
     }
 
     mutating func trim(at now: Date, calendar: Calendar) {
