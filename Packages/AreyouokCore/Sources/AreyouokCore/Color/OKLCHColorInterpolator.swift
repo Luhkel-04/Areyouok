@@ -21,17 +21,20 @@ public enum OKLCHColorInterpolator {
         let score, lightness, chroma, hue: Double
     }
     private static let anchors = [
-        Anchor(score: 0, lightness: 0.72, chroma: 0.018, hue: 250),
-        Anchor(score: 40, lightness: 0.79, chroma: 0.035, hue: 218),
-        Anchor(score: 65, lightness: 0.83, chroma: 0.065, hue: 125),
-        Anchor(score: 100, lightness: 0.86, chroma: 0.095, hue: 66)
+        Anchor(score: 0, lightness: 0.72, chroma: 0.108, hue: 24),
+        Anchor(score: 40, lightness: 0.82, chroma: 0.078, hue: 34),
+        Anchor(score: 60, lightness: 0.86, chroma: 0.095, hue: 66),
+        Anchor(score: 78, lightness: 0.86, chroma: 0.085, hue: 95),
+        Anchor(score: 100, lightness: 0.83, chroma: 0.065, hue: 125)
     ]
 
     public static func color(for score: Double) -> SRGBColor {
         let value = score.isNaN ? 0 : min(100, max(0, score))
         let upper = anchors.firstIndex { $0.score >= value } ?? anchors.count - 1
         let a = anchors[max(0, upper - 1)], b = anchors[upper]
-        let fraction = (value - a.score) / max(1, b.score - a.score)
+        let t = (value - a.score) / max(1, b.score - a.score)
+        // Smoothstep keeps the hue monotonic and matches slopes at the anchors.
+        let fraction = t * t * (3 - 2 * t)
         let lightness = a.lightness + fraction * (b.lightness - a.lightness)
         let chroma = a.chroma + fraction * (b.chroma - a.chroma)
         let hue = (a.hue + fraction * (b.hue - a.hue)) * .pi / 180
