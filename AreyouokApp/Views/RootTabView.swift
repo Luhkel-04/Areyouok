@@ -1,0 +1,105 @@
+import SwiftUI
+
+extension EnvironmentValues {
+    @Entry var isDockHidden: Binding<Bool> = .constant(false)
+}
+
+struct RootTabView: View {
+    let store: AssessmentStore
+    @State private var selectedTab: Page = .today
+    @State private var isDockHidden = false
+    @Namespace private var dockSelection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let dockHeight: CGFloat = 56
+
+    private enum Page: CaseIterable, Hashable {
+        case today, history, settings
+
+        var title: String {
+            switch self {
+            case .today: "今日"
+            case .history: "趋势"
+            case .settings: "设置"
+            }
+        }
+
+        func symbol(selected: Bool) -> String {
+            switch self {
+            case .today: selected ? "sun.max.fill" : "sun.max"
+            case .history: "waveform.path.ecg"
+            case .settings: "slider.horizontal.3"
+            }
+        }
+    }
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            page(.today) { DashboardView(store: store) }
+            page(.history) { HistoryView(store: store) }
+            page(.settings) { SettingsView(store: store) }
+        }
+        .environment(\.isDockHidden, $isDockHidden)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !isDockHidden {
+                dock
+                    .padding(.vertical, 6)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isDockHidden)
+        .sensoryFeedback(.selection, trigger: selectedTab)
+    }
+
+    private func page<Content: View>(_ page: Page, @ViewBuilder content: () -> Content) -> some View {
+        NavigationStack {
+            content()
+                // Give scroll views room to bring their last row above the floating dock.
+                .contentMargins(.bottom, isDockHidden ? 0 : Self.dockHeight, for: .scrollContent)
+                .toolbar(.hidden, for: .tabBar)
+        }
+        .tag(page)
+    }
+
+    private var dock: some View {
+        HStack(spacing: 4) {
+            ForEach(Page.allCases, id: \.self) { page in
+                dockButton(for: page)
+            }
+        }
+        .padding(5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(.primary.opacity(0.10), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+    }
+
+    private func dockButton(for page: Page) -> some View {
+        let isSelected = selectedTab == page
+        return Button {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+                selectedTab = page
+            }
+        } label: {
+            Image(systemName: page.symbol(selected: isSelected))
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(isSelected ? Color.white : .primary)
+                .symbolEffect(.bounce, value: selectedTab)
+                .symbolEffectsRemoved(reduceMotion || !isSelected)
+                .frame(width: 58, height: Self.dockHeight - 10)
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(Color(red: 0.12, green: 0.20, blue: 0.17))
+                            .matchedGeometryEffect(id: "selection", in: dockSelection)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(page.title))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}

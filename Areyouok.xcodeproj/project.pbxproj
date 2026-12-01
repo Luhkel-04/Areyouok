@@ -27,6 +27,7 @@
 		000000000000000000000056 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000055 /* HistoryView.swift */; };
 		000000000000000000000058 /* SelfCheckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000057 /* SelfCheckView.swift */; };
 		00000000000000000000005A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000059 /* SettingsView.swift */; };
+		00000000000000000000005F /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000005E /* RootTabView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -93,6 +94,7 @@
 		000000000000000000000059 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		00000000000000000000005C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		00000000000000000000005D /* AreyouokApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AreyouokApp.entitlements; sourceTree = "<group>"; };
+		00000000000000000000005E /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -210,6 +212,7 @@
 				000000000000000000000055 /* HistoryView.swift */,
 				000000000000000000000057 /* SelfCheckView.swift */,
 				000000000000000000000059 /* SettingsView.swift */,
+				00000000000000000000005E /* RootTabView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -355,6 +358,7 @@
 				000000000000000000000056 /* HistoryView.swift in Sources */,
 				000000000000000000000058 /* SelfCheckView.swift in Sources */,
 				00000000000000000000005A /* SettingsView.swift in Sources */,
+				00000000000000000000005F /* RootTabView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

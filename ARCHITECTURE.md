@@ -10,7 +10,7 @@ AreyouokApp/                 iOS 17+ SwiftUI 入口、HealthKit 能力和后台�
 ├── HealthDataLayer/         HealthKit 只读数据源、睡眠整理、模拟数据源
 ├── AIAnalysisLayer/         DeepSeek 直连、Keychain、发送授权、后端代理预留
 ├── Assessment/              评估状态、档案偏好、本机历史、后台刷新调度
-└── Views/                   主屏、即时自查、趋势与记录、设置
+└── Views/                   RootTabView 与悬浮 Dock、主屏、即时自查、趋势与记录、设置
 AreyouokWatchApp/            watchOS 10+ SwiftUI 入口
 AreyouokWatchWidgets/        WidgetKit 矩形表盘组件与扩展 Info.plist
 Packages/AreyouokCore/
@@ -45,3 +45,8 @@ Packages/AreyouokCore/
 4. 深度解读需要打开授权，并为当前 HTTPS 地址配置 API Key。Keychain 使用仅本机、解锁后可读的条目，按补全后的请求地址存取。`DeepSeekDirectProvider` 仅发送 `AdvisorPrompt` 和模型所需的请求字段，使用 12 秒超时，避免因重定向把摘要或凭据带到其他地址。无凭据、断网、超时和无效回复均由本地建议接续。
 5. 选择明显不适时，`AssessmentStore` 立即应用护栏并取消正在排队或等待的自查解读。异步回复同时校验请求身份、当前场景与体感，以及评分依据是否仍匹配。切换数据源、撤销授权或更改服务设置也会使旧回复失效。
 6. `AssessmentHistoryStore` 在应用容器中保存最近 14 天每天最新的有效分数和最近 90 天的自查记录。旧记录按原分数读取。AI 节流参考新增可选字段，旧文件可按已有总分和偏离量读取。文件采用设备锁屏保护并排除在系统备份之外。模拟数据留在内存中，复用本地评分与界面流程。
+
+## 4. iPhone 页面与 AI 授权
+
+1. `AreyouokApp` 把同一个 `AssessmentStore` 交给 `RootTabView`，后者为今日、趋势、设置各持有一个 `NavigationStack`。自查由今日页以 `.sheet` 打开。悬浮 Dock 使用底部安全区为滚动内容留空间，输入视图可通过环境中的 `isDockHidden` 控制焦点期间的显示状态。
+2. `AdvisorSettings` 在本机分别保存健康摘要与用户输入授权，旧记录缺少 `allowsSendingUserInput` 时按关闭读取。设置页在健康摘要关闭时禁用用户输入开关。任一授权的保存值发生变化，`AssessmentStore` 会取消当前 AI 任务并使该请求的旧回复失效。当前远端数据仍来自 `AdvisorSummary`。后续接入提问与随口记时，发送前须同时检查两项已保存的授权。

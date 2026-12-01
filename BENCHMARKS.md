@@ -123,3 +123,10 @@
 - 核心测试 72/72 通过，0 失败，XCTest 套件 2.371 秒。Debug 单次评分约 0.0529 ms，30 天基线约 0.4711 ms，按 10 组 XCTest 计时折算，输入为 9 项指标且不含 HealthKit I/O。
 - iPhone 数据整理以合成样本验证主睡眠、觉醒段、分期空白和日间原生 RMSSD。旧历史 JSON 可解码，当日记录可替换，前日原分保留，新增节流字段可编码和读回。
 - `AreyouokApp`、`AreyouokWatchApp`、`AreyouokWatchWidgets` 均通过对应 Xcode 真机平台无签名 Debug 构建，启用完整 Swift 并发检查。回放为合成数据，待验证真实 HealthKit 样本与 Watch 即时检测集成。
+
+## 8. iPhone Dock 与 AI 授权验证
+
+2026-12-01，Xcode 27.2 (27B52)。`AreyouokApp` 通过 iOS 模拟器与 iOS 真机平台的无签名 Debug 构建。
+
+- 在 iPhone 18 Pro 模拟器（iOS 27.2）运行临时 UI XCTest，2/2 通过。覆盖平级切换、趋势范围保留、滚动到底时的 Dock 避让、输入焦点隐藏与恢复 Dock、即时自查的明显不适提示，以及授权联动和重启后的保存结果。
+- 用本机 Swift 运行 4 组设置兼容检查，全部通过。覆盖旧 JSON 缺字段时保留服务地址、模型和健康摘要授权，新设置默认值，两项授权的四种组合往返编码，以及仅改变用户输入授权时的设置差异检测。

@@ -9,69 +9,51 @@ struct DashboardView: View {
     private var ink: Color { palette.prefersDarkText ? .black : .white }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
-                        SafetyAlertView(advice: alert)
-                    }
-                    if let profile = store.mockProfile {
-                        Label("模拟数据 · \(profile.title)", systemImage: "testtube.2")
-                            .font(.footnote.weight(.semibold))
-                    }
-                    hero
-                    if let message = store.healthStatus.message {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label(message, systemImage: "heart.text.square")
-                                .font(.subheadline)
-                            if store.healthStatus == .needsPermission {
-                                Button("连接苹果健康") { Task { await store.requestHealthAccess() } }
-                                    .buttonStyle(.bordered)
-                                    .disabled(store.isRequestingHealthAccess)
-                            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
+                    SafetyAlertView(advice: alert)
+                }
+                if let profile = store.mockProfile {
+                    Label("模拟数据 · \(profile.title)", systemImage: "testtube.2")
+                        .font(.footnote.weight(.semibold))
+                }
+                hero
+                if let message = store.healthStatus.message {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(message, systemImage: "heart.text.square")
+                            .font(.subheadline)
+                        if store.healthStatus == .needsPermission {
+                            Button("连接苹果健康") { Task { await store.requestHealthAccess() } }
+                                .buttonStyle(.bordered)
+                                .disabled(store.isRequestingHealthAccess)
                         }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 20))
                     }
-                    baselineDetails
-                    Text(SafetyGuardrail.disclaimer)
-                        .font(.footnote)
-                        .foregroundStyle(ink.opacity(0.70))
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 20))
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
-                .frame(maxWidth: 620)
-                .frame(maxWidth: .infinity)
+                baselineDetails
+                Text(SafetyGuardrail.disclaimer)
+                    .font(.footnote)
+                    .foregroundStyle(ink.opacity(0.70))
             }
-            .background {
-                VitalityBackground(palette: palette)
-                    .ignoresSafeArea()
-            }
-            .foregroundStyle(ink)
-            .refreshable { await store.refreshForeground() }
-            .navigationTitle("身体活力")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    NavigationLink {
-                        HistoryView(store: store)
-                    } label: {
-                        Label("趋势与记录", systemImage: "chart.bar.xaxis")
-                            .labelStyle(.iconOnly)
-                    }
-                    NavigationLink {
-                        SettingsView(store: store)
-                    } label: {
-                        Label("设置", systemImage: "gearshape")
-                            .labelStyle(.iconOnly)
-                    }
-                }
-            }
-            .sheet(isPresented: $showingCheck) {
-                SelfCheckView(store: store)
-            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity)
+        }
+        .background {
+            VitalityBackground(palette: palette)
+                .ignoresSafeArea()
+        }
+        .foregroundStyle(ink)
+        .refreshable { await store.refreshForeground() }
+        .navigationTitle("身体活力")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showingCheck) {
+            SelfCheckView(store: store)
         }
         .tint(Color(red: 0.15, green: 0.27, blue: 0.23))
     }

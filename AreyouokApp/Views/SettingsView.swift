@@ -3,15 +3,22 @@ import AreyouokCore
 
 struct SettingsView: View {
     let store: AssessmentStore
+    @Environment(\.isDockHidden) private var isDockHidden
+    @FocusState private var focusedField: AIField?
     @State private var baseURL = ""
     @State private var model = ""
     @State private var key = ""
     @State private var allow = false
+    @State private var allowUserInput = false
     @State private var message: String?
     @State private var keyStatus: String?
     @State private var loaded = false
     @State private var bedtimeMinutes = 23 * 60
     @State private var wakeMinutes = 7 * 60
+
+    private enum AIField: Hashable {
+        case baseURL, model, key
+    }
 
     private struct AgeChoice: Hashable {
         let band: AgeBand?
@@ -35,17 +42,25 @@ struct SettingsView: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityLabel("服务地址")
+                    .focused($focusedField, equals: .baseURL)
                     .onChange(of: baseURL) { _, _ in updateKeyStatus() }
                 TextField("模型名称", text: $model)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityLabel("模型名称")
+                    .focused($focusedField, equals: .model)
                 SecureField(keyStatus ?? "API Key", text: $key)
                     .textContentType(.password)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityLabel("API Key")
+                    .focused($focusedField, equals: .key)
                 Toggle("允许发送健康摘要", isOn: $allow)
+                Toggle("允许发送我的提问与随口记", isOn: Binding(
+                    get: { allow && allowUserInput },
+                    set: { allowUserInput = $0 }
+                ))
+                    .disabled(!allow)
                 Button("保存 AI 设置") { save() }
                 if keyStatus == "已配置 API Key" {
                     Button("移除此地址的 API Key", role: .destructive) { removeKey() }
@@ -54,8 +69,10 @@ struct SettingsView: View {
             } header: {
                 Text("AI 解读")
             } footer: {
-                Text("开启并保存后，会将活力分、相对基线偏差、新鲜度、场景和体感发到所填服务地址。API Key 只保存在本机钥匙串。")
+                Text("开启健康摘要授权并保存后，AI 解读可将去标识化的活力分、相对基线偏差、新鲜度、场景和体感发到所填服务地址。提问与随口记需要同时开启并保存两项授权。API Key 只保存在本机钥匙串。")
             }
+            .submitLabel(.done)
+            .onSubmit { focusedField = nil }
             healthSection
             Section {
                 Picker("模拟数据", selection: Binding(get: { store.mockProfile }, set: { profile in
@@ -71,13 +88,21 @@ struct SettingsView: View {
             }
             Section("关于") { Text(SafetyGuardrail.disclaimer).font(.footnote) }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: focusedField) { _, field in
+            isDockHidden.wrappedValue = field != nil
+        }
+        .onDisappear {
+            if focusedField != nil { isDockHidden.wrappedValue = false }
+        }
         .onAppear {
             guard !loaded else { return }
             baseURL = store.settings.baseURL
             model = store.settings.model
             allow = store.settings.allowsSending
+            allowUserInput = store.settings.allowsSendingUserInput
             if let schedule = store.profilePreferences.sleepSchedule {
                 bedtimeMinutes = schedule.bedtimeMinutes
                 wakeMinutes = schedule.wakeMinutes
@@ -206,7 +231,8 @@ struct SettingsView: View {
 
     private func save() {
         do {
-            try store.saveAdvisorSettings(baseURL: baseURL, model: model, key: key, allow: allow)
+            try store.saveAdvisorSettings(baseURL: baseURL, model: model, key: key, allow: allow,
+                                          allowUserInput: allowUserInput)
             key = ""
             updateKeyStatus()
             message = "已保存。"

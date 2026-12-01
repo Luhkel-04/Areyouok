@@ -214,17 +214,19 @@ final class AssessmentStore {
         }
     }
 
-    func saveAdvisorSettings(baseURL: String, model: String, key: String, allow: Bool) throws {
+    func saveAdvisorSettings(baseURL: String, model: String, key: String, allow: Bool, allowUserInput: Bool) throws {
         let baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let endpoint = try AdvisorSettings.endpoint(for: baseURL)
         guard !model.isEmpty else { throw AdvisorSettingsError.emptyModel }
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let updated = AdvisorSettings(baseURL: baseURL, model: model, allowsSending: allow,
+                                      allowsSendingUserInput: allowUserInput)
+        let encoded = try JSONEncoder().encode(updated)
         if !key.isEmpty { try AdvisorKeychain.save(key, for: endpoint) }
-        let updated = AdvisorSettings(baseURL: baseURL, model: model, allowsSending: allow)
         if updated != settings || !key.isEmpty { cancelAdvice() }
+        defaults.set(encoded, forKey: "advisorSettings")
         settings = updated
-        defaults.set(try JSONEncoder().encode(updated), forKey: "advisorSettings")
     }
 
     func removeKey(for baseURL: String) throws {

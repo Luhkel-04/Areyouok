@@ -8,7 +8,7 @@ struct AreyouokApp: App {
 
     var body: some Scene {
         WindowGroup {
-            DashboardView(store: refresh.assessment)
+            RootTabView(store: refresh.assessment)
                 .task(id: scenePhase) {
                     if scenePhase == .active {
                         refresh.assessment.startObservingIfNeeded()

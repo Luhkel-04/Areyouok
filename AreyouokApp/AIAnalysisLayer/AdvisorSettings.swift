@@ -9,6 +9,7 @@ struct AdvisorSettings: Codable, Equatable {
     var baseURL = Self.defaultBaseURL
     var model = Self.defaultModel
     var allowsSending = false
+    var allowsSendingUserInput = false
 
     func provider() throws -> DeepSeekDirectProvider? {
         guard allowsSending else { return nil }
@@ -30,6 +31,16 @@ struct AdvisorSettings: Codable, Equatable {
         guard let url = parts.url else { throw AdvisorSettingsError.invalidURL }
         if url.path.hasSuffix("/chat/completions") { return url }
         return url.appending(path: "chat/completions")
+    }
+}
+
+extension AdvisorSettings {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        baseURL = try values.decode(String.self, forKey: .baseURL)
+        model = try values.decode(String.self, forKey: .model)
+        allowsSending = try values.decode(Bool.self, forKey: .allowsSending)
+        allowsSendingUserInput = try values.decodeIfPresent(Bool.self, forKey: .allowsSendingUserInput) ?? false
     }
 }
 
