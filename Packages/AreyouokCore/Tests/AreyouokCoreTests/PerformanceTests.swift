@@ -28,7 +28,7 @@ final class PerformanceTests: XCTestCase {
         measure {
             for _ in 0..<1000 {
                 let snapshot = LocalVitalityEngine.assess(input, baseline: baseline, at: Fixture.now, calendar: Fixture.calendar)
-                XCTAssertEqual(snapshot.score, 84)
+                XCTAssertEqual(snapshot.score, 75)
             }
         }
     }

@@ -1,7 +1,7 @@
 import Foundation
 import AreyouokCore
 
-/// Fixed five-minute inputs that can also be compiled with the three-dimension engine.
+/// The same five-minute inputs compile against ADR-015 and the adaptive engine.
 enum TwoLayerReplayFixture {
     enum Night { case ordinary, restored, spike, short, gates }
     enum Afternoon { case steady, load, relaxed, expired }
@@ -83,5 +83,63 @@ enum TwoLayerReplayFixture {
             history += samples(day, index: index)
             return (morning, afternoon)
         }
+    }
+
+    enum OfficePhase: CaseIterable { case wake, office, spike, load, nap }
+
+    static func officeSnapshot(phase: OfficePhase) -> VitalitySnapshot {
+        let wake = wake(0)
+        let office = wake.addingTimeInterval(4 * 3600)
+        let load = office.addingTimeInterval(45 * 60)
+        let recovered = load.addingTimeInterval(65 * 60)
+        let now: Date
+        switch phase {
+        case .wake: now = wake
+        case .office, .spike: now = office
+        case .load: now = load
+        case .nap: now = recovered
+        }
+        let mainSleep = DateInterval(start: wake.addingTimeInterval(-8 * 3600), end: wake)
+        let night = wake.addingTimeInterval(-3 * 3600)
+        var current = [
+            MetricSample(.sleepMinutes, 469, at: wake, period: .night),
+            MetricSample(.awakeMinutes, 25, at: wake, period: .night),
+            MetricSample(.heartRate, 60, at: night, period: .night),
+            MetricSample(.restingHeartRate, 62, at: wake),
+            MetricSample(.respiratoryRate, 16, at: night, period: .night),
+            MetricSample(.wristTemperature, 36.2, at: wake, period: .night),
+            MetricSample(.oxygenPercent, 97, at: night, period: .night)
+        ]
+        for slot in 1...48 {
+            let date = wake.addingTimeInterval(-Double(slot) * 300)
+            current.append(.init(.hrvRMSSD, 40 * exp(0.18 * 0.78), at: date, period: .night))
+        }
+        for slot in 0...6 {
+            let at = office.addingTimeInterval(-Double(slot) * 300)
+            current.append(.init(.hrvRMSSD, 40, at: at))
+            current.append(.init(.heartRate, phase == .spike && slot == 0 ? 170 : 75, at: at))
+        }
+        if phase == .load || phase == .nap {
+            for slot in 0...6 {
+                let at = load.addingTimeInterval(-Double(slot) * 300)
+                current.append(.init(.hrvRMSSD, 40 * exp(-0.18 * 1.32), at: at))
+                current.append(.init(.heartRate, 75 + 7.5 * 1.20, at: at))
+            }
+        }
+        let napEnd = recovered.addingTimeInterval(-20 * 60)
+        let nap = phase == .nap ? NapSummary(interval: DateInterval(start: napEnd.addingTimeInterval(-25 * 60), end: napEnd),
+                                            asleepMinutes: 25) : nil
+        let check = phase == .nap ? QuickCheckSummary(at: recovered, meanBPM: 75, peakBPM: 81,
+                                                      standardDeviationBPM: 3, changeBPM: -5) : nil
+        if phase == .nap {
+            for slot in 0...3 {
+                let at = recovered.addingTimeInterval(-Double(slot) * 300)
+                current.append(.init(.hrvRMSSD, 40 * exp(0.18 * 0.88), at: at))
+                current.append(.init(.heartRate, 75, at: at))
+            }
+        }
+        let baseline = PersonalBaselineEngine().build(history: reference + current, at: now, calendar: calendar)
+        return LocalVitalityEngine.assess(.init(samples: current, quickCheck: check, mainSleep: mainSleep, nap: nap),
+                                          baseline: baseline, at: now, calendar: calendar)
     }
 }

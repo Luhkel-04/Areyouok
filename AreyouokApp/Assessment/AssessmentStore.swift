@@ -21,6 +21,10 @@ final class AssessmentStore {
         case failed(String)
     }
 
+    enum TrendReviewStatus {
+        case idle, loading, failed(String)
+    }
+
     struct ProfilePreferences: Codable, Equatable {
         var ageBand: AgeBand?
         var isOlderAdult = false
@@ -53,6 +57,7 @@ final class AssessmentStore {
     private var cloudAdvice: VitalityAdvice?
     private var history = AssessmentHistory()
     private var mockHistory = AssessmentHistory()
+    private var trendReviewStatuses: [Int: TrendReviewStatus] = [:]
 
     @ObservationIgnored private let health = HealthKitDataSource()
     @ObservationIgnored private let historyFile = AssessmentHistoryStore()
@@ -70,6 +75,7 @@ final class AssessmentStore {
     @ObservationIgnored private var decisionTask: Task<Void, Never>?
     @ObservationIgnored private var decisionID = UUID()
     @ObservationIgnored private var decisionSnapshot: VitalitySnapshot?
+    @ObservationIgnored private var trendReviewTasks: [Int: (id: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var selfCheckTask: Task<Void, Never>?
     @ObservationIgnored private var selfCheckID = UUID()
     @ObservationIgnored private var observationTask: Task<Void, Never>?
@@ -102,6 +108,13 @@ final class AssessmentStore {
         return nil
     }
 
+    var trendReviewUnavailableMessage: String? {
+        if mockProfile != nil { return "模拟数据仅用于本机预览，关闭后可复盘实际记录。" }
+        if !settings.allowsSending { return TrendError.consentRequired.errorDescription }
+        if !hasAdvisorKey { return "请前往设置填写 API Key。" }
+        return nil
+    }
+
     var canRefreshInBackground: Bool {
         mockProfile == nil && health.isAvailable && defaults.bool(forKey: "didRequestHealthAccess")
     }
@@ -109,6 +122,25 @@ final class AssessmentStore {
     var daily: [DailyAssessment] { mockProfile == nil ? history.daily : mockHistory.daily }
     var selfChecks: [SelfCheckRecord] {
         (mockProfile == nil ? history.checks : mockHistory.checks).sorted { $0.date > $1.date }
+    }
+
+    func savedCustomContext() -> String? {
+        if mockProfile == nil { loadHistoryIfNeeded() }
+        guard let latest = selfChecks.first, latest.context == snapshot.context else { return nil }
+        return latest.context.normalizedCustomContext(latest.customContext)
+    }
+
+    func trendWindow(days: Int) -> TrendReviewWindow {
+        TrendReviewWindow(days: days, records: daily, at: Date(), calendar: .current)
+    }
+
+    func cachedTrendReview(for days: Int) -> CachedTrendReview? {
+        guard mockProfile == nil, SafetyGuardrail.alert(for: snapshot.feeling) == nil else { return nil }
+        return history.trendReviews?[days]
+    }
+
+    func trendReviewStatus(for days: Int) -> TrendReviewStatus {
+        trendReviewStatuses[days] ?? .idle
     }
 
     func updateFreshness() {
@@ -170,6 +202,7 @@ final class AssessmentStore {
         cancelSelfCheck()
         cancelAdvice()
         clearDecision()
+        cancelTrendReviews()
         mockProfile = profile
         defaults.set(profile?.rawValue, forKey: "mockProfile")
         mockHistory = AssessmentHistory()
@@ -213,16 +246,20 @@ final class AssessmentStore {
         cancelSelfCheck()
         cancelAdvice()
         clearDecision()
+        cancelTrendReviews()
         updateAssessment(context: snapshot.context, feeling: .unwell)
     }
 
-    func runSelfCheck(context: ActivityContext, feeling: Feeling, note: String? = nil) {
+    func runSelfCheck(context: ActivityContext, feeling: Feeling, note: String? = nil, customContext: String? = nil) {
         cancelSelfCheck()
         cancelAdvice()
         clearDecision()
         updateAssessment(context: context, feeling: feeling)
-        let record = recordSelfCheck(note: note)
-        guard feeling != .unwell else { return }
+        let record = recordSelfCheck(note: note, customContext: customContext)
+        guard feeling != .unwell else {
+            cancelTrendReviews()
+            return
+        }
 
         let submittedSettings = settings
         isSelfChecking = true
@@ -237,11 +274,13 @@ final class AssessmentStore {
                 let updated = snapshot
                 updateSelfCheck(id: record.id) {
                     $0.score = updated.score
-                    $0.morningBase = updated.morningBase
-                    $0.intradayDelta = updated.score == nil ? nil : updated.intradayDelta
+                    $0.sleepScore = updated.subscores[.sleep]
+                    $0.nightVitalsScore = updated.subscores[.nightVitals]
+                    $0.daytimeScore = updated.subscores[.daytime]
                 }
-                let note = submittedSettings == settings ? record.note : nil
-                requestAdvice(recordID: record.id, userNote: note)
+                let canSendSubmittedInput = submittedSettings == settings
+                requestAdvice(recordID: record.id, userNote: canSendSubmittedInput ? record.note : nil,
+                              customContext: canSendSubmittedInput ? record.customContext : nil)
             }
         }
     }
@@ -256,7 +295,10 @@ final class AssessmentStore {
                                       allowsSendingUserInput: allowUserInput)
         let encoded = try JSONEncoder().encode(updated)
         if !key.isEmpty { try AdvisorKeychain.save(key, for: endpoint) }
-        if updated != settings || !key.isEmpty { cancelAdvice() }
+        if updated != settings || !key.isEmpty {
+            cancelAdvice()
+            cancelTrendReviews()
+        }
         clearDecision()
         defaults.set(encoded, forKey: "advisorSettings")
         settings = updated
@@ -266,6 +308,7 @@ final class AssessmentStore {
     func removeKey(for baseURL: String) throws {
         let endpoint = try AdvisorSettings.endpoint(for: baseURL)
         try AdvisorKeychain.remove(for: endpoint)
+        cancelTrendReviews()
         if endpoint == (try? AdvisorSettings.endpoint(for: settings.baseURL)) { cancelAdvice() }
         clearDecision()
         refreshAdvisorKeyStatus()
@@ -329,10 +372,70 @@ final class AssessmentStore {
         decisionState = .idle
     }
 
+    func generateTrendReview(days: Int) {
+        guard days == 7 || days == 14, trendReviewTasks[days] == nil, mockProfile == nil,
+              SafetyGuardrail.alert(for: snapshot.feeling) == nil, settings.allowsSending,
+              UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+
+        loadHistoryIfNeeded()
+        let window = trendWindow(days: days)
+        guard window.records.count >= TrendSummary.minimumDays, let latestDate = window.records.last?.date else { return }
+
+        let provider: DeepSeekDirectProvider
+        do {
+            guard let configured = try settings.provider() else {
+                hasAdvisorKey = false
+                return
+            }
+            provider = configured
+        } catch {
+            trendReviewStatuses[days] = .failed(error.localizedDescription)
+            return
+        }
+
+        let id = UUID()
+        let summary = window.summary(checks: selfChecks)
+        let consent = AdvisorConsent(granted: settings.allowsSending)
+        trendReviewStatuses[days] = .loading
+        let task = Task { [weak self] in
+            let result: Result<TrendInsight, Error>
+            do {
+                result = .success(try await TrendService.evaluate(summary, provider: provider, consent: consent))
+            } catch {
+                result = .failure(error)
+            }
+            guard let self, trendReviewTasks[days]?.id == id, !Task.isCancelled else { return }
+            trendReviewTasks[days] = nil
+            trendReviewStatuses[days] = nil
+            guard mockProfile == nil, SafetyGuardrail.alert(for: snapshot.feeling) == nil, settings.allowsSending,
+                  UIApplication.shared.isProtectedDataAvailable else { return }
+            switch result {
+            case .success(let insight):
+                let now = Date()
+                let review = CachedTrendReview(windowDays: days, generatedAt: now, latestDailyDate: latestDate, insight: insight)
+                var reviews = history.trendReviews ?? [:]
+                reviews[days] = review
+                history.trendReviews = reviews
+                saveHistory(at: now)
+            case .failure(let error):
+                trendReviewStatuses[days] = .failed((error as? TrendError)?.localizedDescription ?? requestMessage(for: error))
+            }
+        }
+        trendReviewTasks[days] = (id, task)
+    }
+
+    private func cancelTrendReviews() {
+        for request in trendReviewTasks.values { request.task.cancel() }
+        trendReviewTasks.removeAll()
+        trendReviewStatuses.removeAll()
+    }
+
     private func refreshAdvisorKeyStatus() {
         let endpoint = try? AdvisorSettings.endpoint(for: settings.baseURL)
         hasAdvisorKey = endpoint.flatMap { try? AdvisorKeychain.read(for: $0) } != nil
         if !hasAdvisorKey, decisionSnapshot != nil { clearDecision() }
+        if !hasAdvisorKey, !trendReviewTasks.isEmpty { cancelTrendReviews() }
     }
 
     private func refreshAfterObservation() async {
@@ -376,6 +479,7 @@ final class AssessmentStore {
             guard UIApplication.shared.isProtectedDataAvailable else {
                 healthStatus = .protectedData
                 clearDecision()
+                cancelTrendReviews()
                 updateAssessment(context: snapshot.context, feeling: snapshot.feeling, at: now, calendar: calendar)
                 return false
             }
@@ -452,7 +556,8 @@ final class AssessmentStore {
 
     private func canApplyDecision(from original: VitalitySnapshot, to current: VitalitySnapshot) -> Bool {
         Calendar.current.isDate(original.assessedAt, inSameDayAs: current.assessedAt)
-            && original.subscores == current.subscores
+            && original.subscores[.nightVitals] == current.subscores[.nightVitals]
+            && original.subscores[.sleep] == current.subscores[.sleep]
             && original.nightGate.activeMetrics == current.nightGate.activeMetrics
             && canApplyAdvice(from: original, to: current)
             && original.evidence.filter { $0.influence > 0 }.allSatisfy { old in
@@ -463,7 +568,7 @@ final class AssessmentStore {
             }
     }
 
-    private func requestAdvice(recordID: UUID? = nil, userNote: String? = nil) {
+    private func requestAdvice(recordID: UUID? = nil, userNote: String? = nil, customContext: String? = nil) {
         let explicit = recordID != nil
         guard mockProfile == nil, snapshot.feeling != .unwell, snapshot.score != nil,
               settings.allowsSending, adviceTask == nil, explicit || historyLoaded,
@@ -478,7 +583,7 @@ final class AssessmentStore {
             $0 > (history.lastMorningSample ?? .distantPast)
         } ?? false)
         if !explicit && !morning {
-            guard let previous = history.lastRequestReference else {
+            guard let previous = history.lastRequestReference, previous.scoringModel == reference.scoringModel else {
                 history.lastRequestReference = reference
                 saveHistory(at: now)
                 return
@@ -503,7 +608,7 @@ final class AssessmentStore {
         let input = snapshot
         advisedSnapshot = input
         let consent = AdvisorConsent(granted: settings.allowsSending)
-        let permittedNote = settings.allowsSendingUserInput ? userNote : nil
+        let allowsSendingUserInput = settings.allowsSendingUserInput
         let recentChecks = AdvisorSummary.hasScoreFeelingMismatch(score: input.score, feeling: input.feeling)
             ? recentCheckSummaries(excluding: recordID, at: now, calendar: calendar) : nil
         cloudAdvice = nil
@@ -517,7 +622,8 @@ final class AssessmentStore {
         saveHistory(at: now)
         adviceTask = Task { [weak self] in
             let result = await AdvisorService.evaluate(input, provider: provider, consent: consent,
-                                                       userNote: permittedNote, recentChecks: recentChecks)
+                                                       userNote: userNote, recentChecks: recentChecks,
+                                                       customContext: customContext, allowsSendingUserInput: allowsSendingUserInput)
             guard let self, adviceID == id, !Task.isCancelled else { return }
             adviceTask = nil
             guard canApplyAdvice(from: input, to: snapshot) else { cancelAdvice(); return }
@@ -563,15 +669,16 @@ final class AssessmentStore {
         isSelfChecking = false
     }
 
-    private func recordSelfCheck(note: String?) -> SelfCheckRecord {
+    private func recordSelfCheck(note: String?, customContext: String?) -> SelfCheckRecord {
         let now = Date()
         let note = note.flatMap { text in
             let limited = String(text.prefix(SelfCheckNote.characterLimit))
             return limited.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : limited
         }
         let record = SelfCheckRecord(id: UUID(), date: now, context: snapshot.context, feeling: snapshot.feeling,
-                                     score: snapshot.score, note: note, morningBase: snapshot.morningBase,
-                                     intradayDelta: snapshot.score == nil ? nil : snapshot.intradayDelta)
+                                     score: snapshot.score, customContext: customContext, note: note,
+                                     sleepScore: snapshot.subscores[.sleep], nightVitalsScore: snapshot.subscores[.nightVitals],
+                                     daytimeScore: snapshot.subscores[.daytime], scoringModel: .adaptiveThreeDimension)
         if mockProfile == nil {
             loadHistoryIfNeeded()
             history.checks.append(record)

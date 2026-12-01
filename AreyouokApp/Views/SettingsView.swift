@@ -56,7 +56,7 @@ struct SettingsView: View {
                     .accessibilityLabel("API Key")
                     .focused($focusedField, equals: .key)
                 Toggle("允许发送健康摘要", isOn: $allow)
-                Toggle("允许发送我的提问与随口记", isOn: Binding(
+                Toggle("允许发送我的提问和自查输入", isOn: Binding(
                     get: { allow && allowUserInput },
                     set: { allowUserInput = $0 }
                 ))
@@ -69,7 +69,7 @@ struct SettingsView: View {
             } header: {
                 Text("AI 解读")
             } footer: {
-                Text("开启健康摘要授权并保存后，AI 解读可将去标识化的活力分、相对基线偏差、新鲜度、场景和体感发到所填服务地址。解读反差时可参考近 7 天的自查摘要。两项授权均开启后，今日页会发送你提交的一句话提问。随口记只发送识别到的通用短语，原文留在本机。API Key 只保存在本机钥匙串。")
+                Text("开启健康摘要授权并保存后，AI 解读可将去标识化的活力分、相对基线偏差、新鲜度、场景和体感发到所填服务地址。手动生成趋势复盘时，也会发送所选周期的去标识化记录。两项授权均开启后，今日页可发送你提交的一句话提问，本次自查可发送你填写的活动名称和随口记中识别到的通用短语。随口记原文留在本机。API Key 只保存在本机钥匙串。")
             }
             .submitLabel(.done)
             .onSubmit { focusedField = nil }

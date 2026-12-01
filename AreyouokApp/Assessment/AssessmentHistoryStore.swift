@@ -4,9 +4,9 @@ import AreyouokCore
 extension DailyAssessment {
     init?(snapshot: VitalitySnapshot, at date: Date) {
         guard let score = snapshot.score else { return nil }
-        self.init(date: date, score: score, morningBase: snapshot.morningBase, intradayDelta: snapshot.intradayDelta,
-                  nightGateActive: snapshot.nightGate.isActive, sleepScore: snapshot.subscores[.sleep],
-                  nightVitalsScore: snapshot.subscores[.nightVitals])
+        self.init(date: date, score: score, nightGateActive: snapshot.nightGate.isActive,
+                  sleepScore: snapshot.subscores[.sleep], nightVitalsScore: snapshot.subscores[.nightVitals],
+                  daytimeScore: snapshot.subscores[.daytime], scoringModel: .adaptiveThreeDimension)
     }
 }
 
@@ -24,14 +24,20 @@ struct AdviceReference: Codable {
     let nightGateActive: Bool?
     let intradayPositiveCapped: Bool?
     let isLowConfidence: Bool?
+    let daytimeScore: Double?
+    let daytimeWeight: Double?
+    let scoringModel: VitalityScoringModel?
 
     init(_ snapshot: VitalitySnapshot) {
         score = snapshot.score
-        morningBase = snapshot.morningBase
-        intradayDelta = snapshot.intradayDelta
+        morningBase = nil
+        intradayDelta = nil
         nightGateActive = snapshot.nightGate.isActive
-        intradayPositiveCapped = snapshot.intradayPositiveCapped
+        intradayPositiveCapped = nil
         isLowConfidence = snapshot.isLowConfidence
+        daytimeScore = snapshot.subscores[.daytime]
+        daytimeWeight = snapshot.effectiveWeights[.daytime]
+        scoringModel = .adaptiveThreeDimension
         evidence = snapshot.evidence.compactMap {
             guard $0.influence > 0, let deviation = $0.deviation else { return nil }
             return .init(metric: $0.metric, dimension: $0.dimension, deviation: deviation)
@@ -41,7 +47,9 @@ struct AdviceReference: Codable {
     func hasChanged(from previous: Self) -> Bool {
         guard let score, let previousScore = previous.score else { return false }
         if abs(score - previousScore) >= 8 { return true }
-        if changed(morningBase, previous.morningBase, by: 8) || changed(intradayDelta, previous.intradayDelta, by: 8) {
+        if changed(daytimeScore ?? LocalVitalityEngine.steadyStateScore,
+                   previous.daytimeScore ?? LocalVitalityEngine.steadyStateScore, by: 12)
+            || changed(daytimeWeight ?? 0, previous.daytimeWeight ?? 0, by: 0.10) {
             return true
         }
         if let old = previous.nightGateActive, nightGateActive != old { return true }
@@ -56,10 +64,10 @@ struct AdviceReference: Codable {
     func matchesAdvice(_ previous: Self) -> Bool {
         score != nil && score == previous.score && evidence.count == previous.evidence.count
             && nightGateActive == previous.nightGateActive
-            && intradayPositiveCapped == previous.intradayPositiveCapped
             && isLowConfidence == previous.isLowConfidence
-            && !changed(morningBase, previous.morningBase, by: 1)
-            && !changed(intradayDelta, previous.intradayDelta, by: 1)
+            && (daytimeScore == nil) == (previous.daytimeScore == nil)
+            && !changed(daytimeScore ?? 0, previous.daytimeScore ?? 0, by: 1)
+            && !changed(daytimeWeight ?? 0, previous.daytimeWeight ?? 0, by: 0.01)
             && evidence.allSatisfy { current in
                 previous.evidence.contains {
                     $0.metric == current.metric && $0.dimension == current.dimension
@@ -68,9 +76,58 @@ struct AdviceReference: Codable {
             }
     }
 
-    private func changed(_ lhs: Double?, _ rhs: Double?, by threshold: Double) -> Bool {
-        guard let lhs, let rhs else { return false } // Legacy references use the total and deviations.
-        return abs(lhs - rhs) >= threshold
+    private func changed(_ lhs: Double, _ rhs: Double, by threshold: Double) -> Bool {
+        abs(lhs - rhs) + 1e-9 >= threshold
+    }
+}
+
+struct CachedTrendReview: Codable {
+    let windowDays: Int
+    let generatedAt: Date
+    let latestDailyDate: Date
+    let insight: TrendInsight
+}
+
+struct TrendReviewWindow {
+    let domain: ClosedRange<Date>
+    let records: [DailyAssessment]
+    private let days: Int
+    private let now: Date
+    private let calendar: Calendar
+
+    init(days: Int, records: [DailyAssessment], at now: Date, calendar: Calendar) {
+        self.days = days
+        self.now = now
+        self.calendar = calendar
+        let today = calendar.startOfDay(for: now)
+        let start = calendar.date(byAdding: .day, value: 1 - days, to: today) ?? today
+        let end = calendar.date(byAdding: .day, value: 1, to: today) ?? now
+        domain = start...end
+        var seen = Set<Date>()
+        self.records = records.sorted { $0.date > $1.date }.filter {
+            $0.date >= start && $0.date <= now && (0...100).contains($0.score)
+                && seen.insert(calendar.startOfDay(for: $0.date)).inserted
+        }.reversed()
+    }
+
+    func summary(checks: [SelfCheckRecord]) -> TrendSummary {
+        let groupedChecks = Dictionary(grouping: checks.filter { $0.date <= now && domain.contains($0.date) }) {
+            calendar.startOfDay(for: $0.date)
+        }
+        let today = calendar.startOfDay(for: now)
+        let daySummaries = records.compactMap { record -> TrendDaySummary? in
+            let day = calendar.startOfDay(for: record.date)
+            guard let daysAgo = calendar.dateComponents([.day], from: day, to: today).day else { return nil }
+            let checks = groupedChecks[day, default: []].map {
+                TrendDaySummary.Check(context: $0.context, feeling: $0.feeling, tags: $0.tags ?? [])
+            }
+            return TrendDaySummary(daysAgo: daysAgo, score: record.score, morningBase: record.morningBase,
+                                   intradayDelta: record.intradayDelta, nightGateActive: record.nightGateActive,
+                                   sleepScore: record.sleepScore, nightVitalsScore: record.nightVitalsScore,
+                                   daytimeScore: record.daytimeScore, scoringModel: record.scoringModel,
+                                   checks: checks)
+        }
+        return TrendSummary(windowDays: days, days: daySummaries)
     }
 }
 
@@ -81,6 +138,7 @@ struct AssessmentHistory: Codable {
     var lastRequestReference: AdviceReference?
     var lastMorningAt: Date?
     var lastMorningSample: Date?
+    var trendReviews: [Int: CachedTrendReview]?
 
     mutating func recordDaily(_ record: DailyAssessment, calendar: Calendar) {
         let sameDay = { (existing: DailyAssessment) in calendar.isDate(existing.date, inSameDayAs: record.date) }

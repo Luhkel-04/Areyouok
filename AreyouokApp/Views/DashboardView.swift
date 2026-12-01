@@ -77,7 +77,7 @@ struct DashboardView: View {
 
     private var decisionCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("拿不准接下来的安排？")
+            Text("问一问：")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             if let message = store.decisionUnavailableMessage {
@@ -97,7 +97,7 @@ struct DashboardView: View {
                                     .fixedSize()
                                     .padding(.horizontal, 12)
                                     .frame(minHeight: 44)
-                                    .background(ink.opacity(palette.cardOpacity), in: Capsule())
+                                    .background(ink.opacity(palette.cardOpacity * 0.7), in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }
@@ -203,13 +203,17 @@ struct DashboardView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(store.snapshot.feeling == .unwell ? "活力分 \(score)" : "活力分 \(score)，\(level.title)")
-                if let base = store.snapshot.morningBase {
-                    let text = base.formatted(.number.precision(.fractionLength(0...1)))
-                    Text("晨间底盘 \(text) · 日内修正 \(signedPoints(store.snapshot.intradayDelta))")
-                        .font(.subheadline.monospacedDigit())
-                    if store.snapshot.isLowConfidence {
-                        Text("仅依据日内数据 · 低置信度").font(.footnote)
+                HStack(alignment: .top) {
+                    ForEach(dimensions, id: \.self) { dimension in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(dimension.title).font(.caption)
+                            dimensionResult(dimension)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                }
+                if store.snapshot.isLowConfidence {
+                    Text("夜间及睡眠依据不足 · 低置信度").font(.footnote)
                 }
             } else {
                 Text("数据不足")
@@ -302,11 +306,7 @@ struct DashboardView: View {
             Text("评分依据").font(.title3.bold()).accessibilityAddTraits(.isHeader)
             if store.snapshot.nightGate.isActive {
                 let metrics = store.snapshot.nightGate.activeMetrics.map(\.title).joined(separator: "、")
-                Text("夜间异常门控 · \(metrics) · 日内加分最多 +6").font(.footnote)
-            }
-            if store.snapshot.intradayPositiveCapped {
-                Text("原始日内修正 \(signedPoints(store.snapshot.rawIntradayDelta))，限幅后 \(signedPoints(store.snapshot.intradayDelta))")
-                    .font(.footnote)
+                Text("夜间异常门控 · \(metrics) · 日内恢复加分受限").font(.footnote)
             }
             if !store.snapshot.keyDrivers.isEmpty {
                 let drivers = store.snapshot.keyDrivers.map {
@@ -315,7 +315,7 @@ struct DashboardView: View {
                 }.joined(separator: "、")
                 Text("主要影响 · \(drivers)").font(.footnote)
             }
-            ForEach(AreyouokCore.Dimension.allCases, id: \.self) { dimension in
+            ForEach(dimensions, id: \.self) { dimension in
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(store.snapshot.evidence.filter { $0.dimension == dimension }, id: \.metric) {
@@ -334,12 +334,7 @@ struct DashboardView: View {
                     HStack {
                         Text(dimension.title).font(.subheadline.weight(.semibold))
                         Spacer(minLength: 8)
-                        if let score = store.snapshot.presentationValue(for: dimension) {
-                            let value = dimension == .daytime ? signedPoints(score) : String(Int(score.rounded()))
-                            Text("\(value) 分").monospacedDigit()
-                        } else {
-                            Text("依据不足")
-                        }
+                        dimensionResult(dimension)
                     }
                     .font(.subheadline)
                 }
@@ -347,6 +342,20 @@ struct DashboardView: View {
                 .padding(16)
                 .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 18))
             }
+        }
+    }
+
+    private var dimensions: [AreyouokCore.Dimension] { [.nightVitals, .sleep, .daytime] }
+
+    @ViewBuilder private func dimensionResult(_ dimension: AreyouokCore.Dimension) -> some View {
+        if let score = store.snapshot.presentationValue(for: dimension) {
+            let weight = store.snapshot.effectiveWeights[dimension, default: 0]
+                .formatted(.percent.precision(.fractionLength(0...1)))
+            Text("\(Int(score.rounded())) 分 · \(weight)")
+                .font(.footnote.monospacedDigit())
+                .accessibilityLabel("\(Int(score.rounded())) 分，生效权重 \(weight)")
+        } else {
+            Text("依据不足").font(.footnote)
         }
     }
 
@@ -365,11 +374,11 @@ struct DashboardView: View {
             if evidence.dimension == .daytime, let start = evidence.windowStart, let end = evidence.sampledAt {
                 if evidence.source == .samples {
                     let minutes = Int(end.timeIntervalSince(start) / 60)
-                    let windows = evidence.hrvWindowCount > 0 ? " · \(evidence.hrvWindowCount) 个五分钟窗口" : ""
+                    let windows = evidence.windowCount > 0 ? " · \(evidence.windowCount) 个五分钟窗口" : ""
                     Text("覆盖 \(minutes) 分钟 · \(evidence.sampleCount) 个读数\(windows)")
                 }
                 if evidence.influence > 0 {
-                    Text("日内贡献 \(signedPoints(evidence.scoreChange * evidence.influence)) 分")
+                    if evidence.isSpikeSuppressed { Text("短时波动已平滑") }
                     if evidence.metric == .hrvSDNN {
                         let rmssd = store.snapshot.evidence.first { $0.dimension == .daytime && $0.metric == .hrvRMSSD }
                         Text(rmssd.map { $0.influence > 0 } == true ? "RMSSD 新鲜度下降，SDNN 平滑接续" : "暂无可用日内 RMSSD，采用 SDNN")
@@ -388,7 +397,13 @@ struct DashboardView: View {
                     Text("\(window) · 共 \(evidence.sampleCount) 个样本")
                 }
             }
-            if evidence.influence > 0 { Text(evidence.impact.title) }
+            if evidence.influence > 0 {
+                if evidence.dimension == .daytime, evidence.scoreChange > 0, store.snapshot.nightGate.isActive {
+                    Text("恢复偏佳 · 受夜间门控限制")
+                } else {
+                    Text(evidence.impact.title)
+                }
+            }
             if let date = evidence.sampledAt {
                 let relative = store.snapshot.assessedAt.timeIntervalSince(date)
                 let status = evidence.freshness == .stale && evidence.influence == 0 ? "已过期" : evidence.freshness.title
@@ -490,7 +505,7 @@ extension AreyouokCore.Dimension {
         switch self {
         case .sleep: "睡眠恢复"
         case .nightVitals: "夜间生命体征"
-        case .daytime: "日内修正"
+        case .daytime: "日内状态"
         }
     }
 }

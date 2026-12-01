@@ -43,8 +43,21 @@ public struct MetricSample: Sendable {
     }
 }
 
-public enum ActivityContext: String, Codable, Sendable { case work, fitness, outdoors, rest, other }
-public enum Feeling: String, Codable, Sendable { case unreported, normal, tired, unwell }
+public enum ActivityContext: String, Codable, Sendable {
+    case work, fitness, outdoors, rest, other
+
+    public static let customContextCharacterLimit = 20
+
+    public func normalizedCustomContext(_ text: String?) -> String? {
+        guard self == .other, let text else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let limited = String(trimmed.prefix(Self.customContextCharacterLimit))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return limited.isEmpty ? nil : limited
+    }
+}
+
+public enum Feeling: String, Codable, Sendable { case unreported, great, normal, tired, unwell }
 
 /// Optional stage durations from the same night as the aggregated sleep sample.
 public struct SleepStages: Sendable {

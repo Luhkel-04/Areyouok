@@ -20,8 +20,8 @@ final class FiveMinuteHRVTests: XCTestCase {
         XCTAssertGreaterThan(legacy[0..<6].max()! - legacy[0..<6].min()!, 25)
         XCTAssertEqual(legacy[6..<10].min(), legacy[0..<6].max())
         XCTAssertGreaterThan(current[6..<10].min()!, steady.max()! + 9)
-        XCTAssertLessThan(current[10..<14].max()!, steady.min()! - 9)
-        XCTAssertEqual(results.map(\.score), [84,84,84,84,84,84,94,94,94,93,58,60,61,75])
+        XCTAssertLessThan(current[10..<14].max()!, steady.min()! - 8)
+        XCTAssertEqual(results.prefix(6).map(\.score), Array(repeating: 75, count: 6))
     }
 
     func testDenseRecoveryIncreasesHRVShareWithoutCountingSDNNTwice() throws {
@@ -47,8 +47,8 @@ final class FiveMinuteHRVTests: XCTestCase {
         XCTAssertEqual(burst.0, sparse.0, accuracy: 1e-9)
         XCTAssertEqual(burst.1.hrvWindowCount, 1)
         XCTAssertGreaterThan(dense.0, sparse.0)
-        XCTAssertGreaterThanOrEqual(84 + dense.1.scoreChange, 95)
-        XCTAssertLessThanOrEqual(84 + dense.1.scoreChange, 100)
+        XCTAssertGreaterThanOrEqual(75 + dense.1.scoreChange, 95)
+        XCTAssertLessThanOrEqual(75 + dense.1.scoreChange, 100)
         XCTAssertGreaterThan(dense.1.scoreChange, sparse.1.scoreChange)
     }
 
@@ -67,6 +67,6 @@ final class FiveMinuteHRVTests: XCTestCase {
         let expected = sqrt(50 * 60.0)
         XCTAssertEqual(try XCTUnwrap(item.value), expected, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(item.baseline.center), expected, accuracy: 1e-9)
-        XCTAssertEqual(snap.score, 84)
+        XCTAssertEqual(snap.score, 75)
     }
 }

@@ -27,40 +27,37 @@ public struct MetricEvidence: Sendable {
     public let freshness: Freshness
     public let value: Double?
     public let sampleCount: Int
-    public let hrvWindowCount: Int
+    public let windowCount: Int
+    public var hrvWindowCount: Int { metric.isHRV ? windowCount : 0 }
     public let estimatedNight: Bool
     public let deviation: Double?
     public let baseline: PersonalBaseline.Entry
     public var baselineDays: Int { baseline.days }
-    public let influence: Double  // Freshness only. Dimension confidence is independent of metric weights.
+    public let influence: Double  // Freshness, including any HRV fallback share.
     public let impact: Impact
     public let scoreChange: Double
+    public let isSpikeSuppressed: Bool
     public var penalty: Double { max(0, -scoreChange) }
     fileprivate let gateSeverity: Double
 }
 
 public struct VitalitySnapshot: Sendable {
-    public enum MorningSource: String, Sendable { case sleepAndNightVitals, sleep, nightVitals, intradayOnly }
     public struct NightGate: Sendable {
         public let activeMetrics: [Metric]
         public let loss: Double
         public let concurrentLoss: Double
-        public var isActive: Bool { !activeMetrics.isEmpty }
+        public var isActive: Bool { activeMetrics.count >= 2 }
     }
 
     public let assessedAt: Date
-    public let morningBase: Double?
-    public let morningSource: MorningSource?
     public let nightGate: NightGate
-    public let rawIntradayDelta: Double
-    public let intradayDelta: Double
-    public let hasIntradayEvidence: Bool
-    public let intradayPositiveCapped: Bool
+    public var hasIntradayEvidence: Bool { subscores[.daytime] != nil }
     public let napPoints: Double
-    public var isLowConfidence: Bool { morningSource == .intradayOnly }
+    public let isLowConfidence: Bool
     public let score: Int?
     public var level: VitalityLevel? { score.map(VitalityLevel.init) }
     public let subscores: [Dimension: Double]
+    public let effectiveWeights: [Dimension: Double]
     public let evidence: [MetricEvidence]
     public let keyDrivers: [MetricEvidence]
     public let feeling: Feeling
@@ -68,7 +65,7 @@ public struct VitalitySnapshot: Sendable {
     public let quickCheck: QuickCheckSummary?
 
     public func presentationValue(for dimension: Dimension) -> Double? {
-        dimension == .daytime ? (hasIntradayEvidence ? intradayDelta : nil) : subscores[dimension]
+        subscores[dimension]
     }
 
     public var suggestsBreathingCheck: Bool {
@@ -78,7 +75,29 @@ public struct VitalitySnapshot: Sendable {
 }
 
 public enum LocalVitalityEngine {
-    private static let anchor = 84.0
+    public static let steadyStateScore = 75.0
+    private static let anchor = steadyStateScore
+
+    private struct DayWindow {
+        let at: Date
+        let deviation: Double
+    }
+
+    private struct DaySignal {
+        let evidence: MetricEvidence
+        let windows: [DayWindow]
+        let direction: Double
+    }
+
+    private struct DayAssessment {
+        let score: Double
+        let direction: Double
+        let confidence: Double
+        let napPoints: Double
+        let signals: [MetricEvidence]
+        let pulse: MetricEvidence
+        let quickCheck: QuickCheckSummary?
+    }
 
     public static func assess(_ input: AssessmentInput, baseline: PersonalBaseline, profile: UserProfile = .default,
                               at now: Date, calendar: Calendar) -> VitalitySnapshot {
@@ -93,7 +112,8 @@ public enum LocalVitalityEngine {
             sample.referenceDay(in: calendar, sleepSchedule: profile.sleepSchedule)
         }
         let sleepEnd = groups[.sleepMinutes, default: []].filter { referenceDay($0) == today }.map(\.sampledAt).max()
-        let wake = mainSleep?.end ?? sleepEnd
+        let recordedWake = mainSleep?.end ?? sleepEnd
+        let wake = recordedWake
             ?? profile.sleepSchedule?.estimatedNightWindow(forWakeDay: today, in: calendar)?.end
             ?? calendar.date(bySettingHour: 6, minute: 0, second: 0, of: today) ?? today
         let morningTime = min(now, wake)
@@ -130,9 +150,12 @@ public enum LocalVitalityEngine {
         let rmssd = overnight(.hrvRMSSD, .nightVitals)
         let sdnn = overnight(.hrvSDNN, .nightVitals)
         let nightHRV = rmssd.influence > 0 || (rmssd.sampledAt != nil && sdnn.sampledAt == nil) ? rmssd : sdnn
-        let night = [(nightHRV, 0.55), (overnight(.heartRate, .nightVitals), 0.285),
-                     (overnight(.restingHeartRate, .nightVitals), 0.165)]
-        let gates = [Metric.respiratoryRate, .wristTemperature, .oxygenPercent].map { overnight($0, .nightVitals) }
+        let night = [(nightHRV, 0.48), (overnight(.heartRate, .nightVitals), 0.22),
+                     (overnight(.restingHeartRate, .nightVitals), 0.12)]
+        let gateEvidence = [(overnight(.respiratoryRate, .nightVitals), 0.07),
+                            (overnight(.wristTemperature, .nightVitals), 0.07),
+                            (overnight(.oxygenPercent, .nightVitals), 0.04)]
+        let gates = gateEvidence.map(\.0)
         let active = gates.filter { $0.impact == .marked }
         let secondSeverity = active.map(\.gateSeverity).sorted(by: >).dropFirst().first ?? 0
         let concurrentLoss = 8 * smoothstep(secondSeverity)
@@ -140,127 +163,221 @@ public enum LocalVitalityEngine {
                                               loss: gates.reduce(concurrentLoss) { $0 + $1.penalty },
                                               concurrentLoss: concurrentLoss)
 
-        let sleepMean = morningMean(sleep)
-        let nightMean = morningMean(night)
-        let nightScore = nightMean.map { clamp($0 - gate.loss, to: 0...100) }
-        var subscores: [Dimension: Double] = [:]
-        subscores[.sleep] = sleepMean
-        subscores[.nightVitals] = nightScore
-
-        func daytime(_ metric: Metric, seconds: TimeInterval) -> MetricEvidence {
-            let samples = groups[metric, default: []].filter {
-                $0.period == .daytime && (mainSleep?.contains($0.sampledAt) != true)
-            }
-            let latest = samples.max(by: MetricSample.earlier)
-            let selected = latest.map { last in samples.filter { last.sampledAt.timeIntervalSince($0.sampledAt) <= seconds } } ?? []
-            let reference = selected.map(referenceDay).min()
-            let age = latest.map { now.timeIntervalSince($0.sampledAt) }
-            return makeEvidence(selected, metric: metric, dimension: .daytime, baseline: baseline,
-                                referenceDay: reference, freshness: age.map(Freshness.daytimeLevel) ?? .missing,
-                                influence: age.map(Freshness.daytimeWeight) ?? 0) { z, _, _, _ in
-                if metric.isHRV {
-                    return (10 * smoothstep((z - 0.5) / 2) - 10 * smoothstep((-z - 0.5) / 2), 0, nil)
-                }
-                let bonus = 5 * smoothstep((-z - 0.5) / 1.5) * (1 - smoothstep(-z - 2))
-                return (bonus - 8 * smoothstep((z - 0.5) / 2), 0, nil)
-            }
-        }
-
-        let dayRMSSD = daytime(.hrvRMSSD, seconds: 3600)
-        let daySDNN = daytime(.hrvSDNN, seconds: 3600)
-        let substituteShare = 1 - min(1, dayRMSSD.influence / 0.6)
-        var dayHRV: [MetricEvidence] = []
-        if dayRMSSD.influence > 0 { dayHRV.append(dayRMSSD) }
-        if daySDNN.influence > 0 && substituteShare > 0 {
-            dayHRV.append(daySDNN.withInfluence(daySDNN.influence * substituteShare))
-        }
-        if dayHRV.isEmpty {
-            dayHRV = [dayRMSSD.sampledAt != nil ? dayRMSSD : daySDNN]
-        }
-
-        let pulse = daytime(.heartRate, seconds: 7200)
-        let check = input.quickCheck.flatMap {
-            $0.sampledAt <= now && mainSleep?.contains($0.sampledAt) != true ? $0 : nil
-        }
-        let currentPulse: MetricEvidence
-        if let check, check.sampledAt >= (pulse.sampledAt ?? .distantPast),
-           now.timeIntervalSince(check.sampledAt) < 14400 {
-            let sample = MetricSample(.heartRate, check.meanBPM, at: check.sampledAt)
-            let age = now.timeIntervalSince(check.sampledAt)
-            currentPulse = makeEvidence([sample], metric: .heartRate, dimension: .daytime, baseline: baseline,
-                                        referenceDay: referenceDay(sample), freshness: Freshness.daytimeLevel(age: age),
-                                        influence: Freshness.daytimeWeight(age: age), source: .quickCheck) { z, _, _, _ in
-                let q = smoothstep((-check.changeBPM - 1) / 5) * (1 - smoothstep((check.standardDeviationBPM - 3) / 5))
-                let reward = 6 * q * (1 - smoothstep((z - 0.5) / 1.5))
-                let loss = 7 * smoothstep((z - 0.5) / 2) * (1 - 0.5 * q)
-                return (reward - loss, 0, nil)
-            }
-        } else {
-            currentPulse = pulse
-        }
-
         let nap = input.nap.flatMap { value -> NapSummary? in
             guard value.interval.end <= now, value.interval.end >= wake,
                   mainSleep?.intersects(value.interval) != true else { return nil }
             return value
         }
-        let napWeight = nap.map { Freshness.daytimeWeight(age: now.timeIntervalSince($0.interval.end)) } ?? 0
-        let napPoints = nap.map { 4 * smoothstep((min($0.asleepMinutes, 40) - 10) / 30) * napWeight } ?? 0
-        let daytimeEvidence = dayHRV + [currentPulse]
-        let hasDaytime = napWeight > 0 || daytimeEvidence.contains { $0.influence > 0 }
-        let rawDelta = daytimeEvidence.reduce(napPoints) { $0 + $1.scoreChange * $1.influence }
-        let delta = limitIntraday(rawDelta, nightGateActive: gate.isActive)
-
-        let base: Double?
-        let source: VitalitySnapshot.MorningSource?
-        switch (nightScore, sleepMean) {
-        case let (night?, sleep?):
-            base = 0.60 * night + 0.40 * sleep
-            source = .sleepAndNightVitals
-        case let (night?, nil):
-            base = night
-            source = .nightVitals
-        case let (nil, sleep?):
-            base = clamp(sleep - 0.60 * gate.loss, to: 0...100)
-            source = .sleep
-        case (nil, nil) where hasDaytime:
-            base = clamp(80 - 0.60 * gate.loss, to: 0...100)
-            source = .intradayOnly
-        default:
-            base = nil
-            source = nil
+        let day = daytime(groups, check: input.quickCheck, nap: nap, after: recordedWake,
+                          at: now, baseline: baseline, referenceDay: referenceDay)
+        let sleepScore = dimensionMean(sleep)
+        let gateWeight = gateEvidence.reduce(0) { $0 + $1.0.influence * $1.1 }
+        let nightConfidenceFromDrivers = night.map { $0.0.influence }.max() ?? 0
+        // Gate metrics reserve a neutral share and apply their losses separately.
+        let nightMean = nightConfidenceFromDrivers > 0 ? dimensionMean(night, neutralWeight: gateWeight) : nil
+        let gateOnly = nightMean == nil && gate.loss > 0 && (sleepScore != nil || day.confidence > 0)
+        let nightScore = (nightMean ?? (gateOnly ? anchor : nil)).map { clamp($0 - gate.loss, to: 0...100) }
+        let nightConfidence = gateOnly ? 0.5 * (gates.filter { $0.penalty > 0 }.map(\.influence).max() ?? 0)
+            : nightConfidenceFromDrivers
+        let sleepConfidence = sleep.map { $0.0.influence }.max() ?? 0
+        let overnight = weightedMean([(nightScore, 0.60 * nightConfidence), (sleepScore, 0.40 * sleepConfidence)])
+        let dayLimit = min(anchor, overnight ?? anchor)
+        func adjustedDayScore(_ score: Double) -> Double {
+            gate.isActive ? dayLimit * min(anchor, score) / anchor : score
         }
+        let dayScore = adjustedDayScore(day.score)
+        let salience = gate.isActive && day.direction >= 0 ? 0 : smoothstep((abs(day.direction) - 0.60) / 0.65)
+        let dayTarget = 0.20 + 0.15 * salience
 
-        let evidence = sleep.map(\.0) + night.map(\.0) + gates + daytimeEvidence
-        let drivers = morningDrivers(sleep, share: nightScore == nil ? 1 : 0.40)
-            + morningDrivers(night, share: sleepMean == nil ? 1 : 0.60)
-            + gates.map { ($0, -$0.penalty * (nightScore != nil && sleepMean == nil ? 1 : 0.60)) }
-            + daytimeEvidence.map { ($0, $0.scoreChange * $0.influence) }
+        var subscores: [Dimension: Double] = [:]
+        subscores[.sleep] = sleepScore
+        subscores[.nightVitals] = nightScore
+        if day.confidence > 0 { subscores[.daytime] = dayScore }
+        let weightedConfidence: [Dimension: Double] = [
+            .nightVitals: 0.60 * (1 - dayTarget) * nightConfidence,
+            .sleep: 0.40 * (1 - dayTarget) * sleepConfidence,
+            .daytime: dayTarget * day.confidence
+        ]
+        let contributing = Dimension.allCases.filter { subscores[$0] != nil && weightedConfidence[$0, default: 0] > 0 }
+        let denominator = contributing.reduce(0) { $0 + weightedConfidence[$1, default: 0] }
+        let weights = Dictionary(uniqueKeysWithValues: Dimension.allCases.map { dimension in
+            let weight = subscores[dimension] == nil || denominator == 0 ? 0 : weightedConfidence[dimension, default: 0] / denominator
+            return (dimension, weight)
+        })
+        let score = denominator > 0 ? contributing.reduce(0) { $0 + subscores[$1, default: 0] * weights[$1, default: 0] } : nil
+
+        let dayEvidence = day.signals + [day.pulse]
+        let evidence = sleep.map(\.0) + night.map(\.0) + gates + dayEvidence
+        let drivers = dimensionDrivers(sleep, share: weights[.sleep, default: 0])
+            + dimensionDrivers(night, share: weights[.nightVitals, default: 0], neutralWeight: gateWeight)
+            + gates.map { ($0, -$0.penalty * weights[.nightVitals, default: 0]) }
+            + dayEvidence.map { item in
+                let withheld = gate.isActive && item.scoreChange > 0 && day.score >= anchor
+                return (item, withheld ? 0 : item.scoreChange * item.influence * weights[.daytime, default: 0])
+            }
         let keyDrivers = drivers.filter { $0.1 != 0 }.sorted { abs($0.1) > abs($1.1) }.prefix(3).map(\.0)
-        return VitalitySnapshot(assessedAt: now, morningBase: base, morningSource: source, nightGate: gate,
-                                rawIntradayDelta: rawDelta, intradayDelta: delta, hasIntradayEvidence: hasDaytime,
-                                intradayPositiveCapped: rawDelta > delta && rawDelta > 0, napPoints: napPoints,
-                                score: base.map { Int(clamp(($0 + delta).rounded(), to: 0...100)) },
-                                subscores: subscores, evidence: evidence, keyDrivers: keyDrivers,
+        let napPoints = dayScore - adjustedDayScore(day.score - day.napPoints)
+        return VitalitySnapshot(assessedAt: now, nightGate: gate, napPoints: napPoints,
+                                isLowConfidence: gateOnly || (overnight == nil && day.confidence > 0),
+                                score: score.map { Int(clamp($0.rounded(), to: 0...100)) },
+                                subscores: subscores, effectiveWeights: weights, evidence: evidence, keyDrivers: keyDrivers,
                                 feeling: input.feeling, context: input.context,
-                                quickCheck: currentPulse.source == .quickCheck ? check : nil)
+                                quickCheck: day.quickCheck)
     }
 
-    static func limitIntraday(_ points: Double, nightGateActive: Bool) -> Double {
-        clamp(points, to: -20...(nightGateActive ? 6 : 15))
+    private static func weightedMean(_ values: [(Double?, Double)]) -> Double? {
+        let present = values.compactMap { value, weight in value.map { ($0, weight) } }
+        let sum = present.reduce(0) { $0 + $1.1 }
+        guard sum > 0 else { return nil }
+        return present.reduce(0) { $0 + $1.0 * $1.1 } / sum
     }
 
-    private static func morningMean(_ items: [(MetricEvidence, Double)]) -> Double? {
-        let total = items.reduce(0) { $0 + $1.0.influence * $1.1 }
-        guard total > 0 else { return nil }
-        let change = items.reduce(0) { $0 + $1.0.scoreChange * $1.0.influence * $1.1 }
-        return anchor + change / total
+    private static func dimensionMean(_ items: [(MetricEvidence, Double)], neutralWeight: Double = 0) -> Double? {
+        weightedMean(items.map { item, weight in (anchor + item.scoreChange, item.influence * weight) }
+            + [(anchor, neutralWeight)])
     }
 
-    private static func morningDrivers(_ items: [(MetricEvidence, Double)], share: Double) -> [(MetricEvidence, Double)] {
-        let total = items.reduce(0) { $0 + $1.0.influence * $1.1 }
+    private static func dimensionDrivers(_ items: [(MetricEvidence, Double)], share: Double,
+                                         neutralWeight: Double = 0) -> [(MetricEvidence, Double)] {
+        let total = items.reduce(neutralWeight) { $0 + $1.0.influence * $1.1 }
         guard total > 0 else { return [] }
         return items.map { ($0.0, $0.0.scoreChange * $0.0.influence * $0.1 * share / total) }
+    }
+
+    private static func daytime(_ groups: [Metric: [MetricSample]], check: QuickCheckSummary?, nap: NapSummary?,
+                                after wake: Date?, at now: Date, baseline: PersonalBaseline,
+                                referenceDay: (MetricSample) -> Date) -> DayAssessment {
+        func afterWake(_ date: Date) -> Bool {
+            wake.map { date > $0 } ?? true
+        }
+        func passive(_ metric: Metric) -> DaySignal {
+            let samples = groups[metric, default: []].filter { $0.period == .daytime && afterWake($0.sampledAt) }
+            let latest = samples.map(\.sampledAt).max()
+            let selected = latest.map { end in samples.filter { end.timeIntervalSince($0.sampledAt) <= 1800 } } ?? []
+            let reference = selected.map(referenceDay).min()
+            let entry = baseline.entry(for: metric, referenceDay: reference)
+            let slots = fiveMinuteWindows(selected)
+            var weightedZ = 0.0, weightedValue = 0.0, weightSum = 0.0
+            let windows = slots.compactMap { slot -> DayWindow? in
+                guard let latest, let center = entry.center else { return nil }
+                let z = clamp((slot.value - metric.modeled(center)) / entry.scale, to: -3...3)
+                let weight = exp2(-latest.timeIntervalSince(slot.at) / 600)
+                weightedZ += z * weight
+                weightedValue += slot.value * weight
+                weightSum += weight
+                return DayWindow(at: slot.at, deviation: metric.isHRV ? z : pulseDirection(z))
+            }
+            let z = weightSum > 0 ? weightedZ / weightSum : nil
+            let value = weightSum > 0 ? metric.physical(weightedValue / weightSum) : nil
+            let evidence = dayEvidence(metric, samples: selected, entry: entry, at: now, z: z, value: value, count: slots.count)
+            let direction = z.map { metric.isHRV ? $0 : pulseDirection($0) } ?? 0
+            return DaySignal(evidence: evidence, windows: windows, direction: direction)
+        }
+
+        let rmssd = passive(.hrvRMSSD)
+        let sdnn = passive(.hrvSDNN)
+        let passivePulse = passive(.heartRate)
+        let pickedCheck = check.flatMap { candidate in
+            afterWake(candidate.sampledAt) && candidate.sampledAt >= (passivePulse.evidence.sampledAt ?? .distantPast)
+                && Freshness.daytimeWeight(age: now.timeIntervalSince(candidate.sampledAt)) > 0 ? candidate : nil
+        }
+        let pulse: DaySignal
+        if let check = pickedCheck {
+            let sample = MetricSample(.heartRate, check.meanBPM, at: check.sampledAt)
+            let reference = referenceDay(sample)
+            let entry = baseline.entry(for: .heartRate, referenceDay: reference)
+            let z = baseline.deviation(for: .heartRate, value: check.meanBPM, referenceDay: reference)
+            let q = smoothstep((-check.changeBPM - 1) / 5) * (1 - smoothstep((check.standardDeviationBPM - 3) / 5))
+            let p = z ?? 0
+            let reward = 1.5 * q * (1 - smoothstep((p - 0.28) / 1.72))
+            let loss = max(p, 0) * (1 - 0.5 * q)
+            let direction = clamp(reward - loss, to: -3...3)
+            let evidence = dayEvidence(.heartRate, samples: [sample], entry: entry, at: now,
+                                       z: z, value: check.meanBPM, count: 0, source: .quickCheck)
+            pulse = DaySignal(evidence: evidence, windows: [DayWindow(at: check.sampledAt, deviation: direction)],
+                              direction: direction)
+        } else {
+            pulse = passivePulse
+        }
+
+        let fR = rmssd.evidence.influence
+        let fS = sdnn.evidence.influence * (1 - min(1, fR / 0.6))
+        let hrvSignals = [(rmssd, fR), (sdnn, fS)].filter { $0.1 > 0 }
+        let pulseFreshness = pulse.evidence.influence
+        let confirmedHRV = hrvSignals.map { item, weight in
+            (item, weight, confirmedDirection(item, corroboratedBy: [(pulse, pulseFreshness)]))
+        }
+        let confirmedPulse = confirmedDirection(pulse, corroboratedBy: hrvSignals)
+        let hrvConfidence = fR + fS
+        let sensorConfidence = max(hrvConfidence, pulseFreshness)
+        let sensorInputs: [(Double?, Double)] = confirmedHRV.map { ($0.2, 0.60 * $0.1) }
+            + [(confirmedPulse, 0.40 * pulseFreshness)]
+        let sensorDirection = weightedMean(sensorInputs) ?? 0
+        let napFreshness = nap.flatMap { $0.asleepMinutes > 10 ? $0 : nil }
+            .map { Freshness.daytimeWeight(age: now.timeIntervalSince($0.interval.end)) } ?? 0
+        let confidence = max(sensorConfidence, napFreshness)
+        let direction = confidence > 0 ? sensorDirection * sensorConfidence / confidence : 0
+        let bonus = nap.map { 8 * smoothstep((min($0.asleepMinutes, 40) - 10) / 30) } ?? 0
+        let napPoints = confidence > 0 ? bonus * napFreshness / confidence : 0
+        let sensorScore = mappedDayScore(direction)
+        let total = clamp(sensorScore + napPoints, to: 0...100)
+
+        func scored(_ item: DaySignal, weight: Double, direction: Double) -> MetricEvidence {
+            let change = mappedDayScore(direction) - anchor
+            let impact: MetricEvidence.Impact = weight == 0 ? .unavailable
+                : change > 0 ? .favorable : change < 0 ? (direction <= -1.25 ? .marked : .mild) : .neutral
+            return item.evidence.withDayImpact(weight: weight, impact: impact, scoreChange: change,
+                                               suppressed: weight > 0 && abs(item.direction - direction) > 1e-9)
+        }
+        let hrv = confirmedHRV.isEmpty ? [rmssd.evidence.sampledAt != nil ? rmssd.evidence : sdnn.evidence]
+            : confirmedHRV.map { scored($0.0, weight: $0.1, direction: $0.2) }
+        return DayAssessment(score: total, direction: direction, confidence: confidence, napPoints: total - sensorScore,
+                             signals: hrv, pulse: scored(pulse, weight: pulseFreshness, direction: confirmedPulse),
+                             quickCheck: pickedCheck)
+    }
+
+    private static func pulseDirection(_ z: Double) -> Double {
+        z < 0 ? -z * (1 - smoothstep(-z - 2)) : -z
+    }
+
+    private static func mappedDayScore(_ direction: Double) -> Double {
+        anchor + 25 * smoothstep((direction - 0.28) / 1.20) - 60 * smoothstep((-direction - 0.28) / 1.60)
+    }
+
+    private static func confirmedDirection(_ signal: DaySignal, corroboratedBy others: [(DaySignal, Double)]) -> Double {
+        guard signal.evidence.influence > 0 else { return 0 }
+        if signal.evidence.source == .quickCheck { return signal.direction }
+        let x = signal.direction
+        let sign = x < 0 ? -1.0 : 1.0
+        let sameDirection = signal.windows.filter { $0.deviation * sign > 0 }
+        let second = sameDirection.map { $0.deviation * sign }.sorted(by: >).dropFirst().first ?? 0
+        let sustained = smoothstep((second - 0.45) / 0.35)
+        let corroboration = others.reduce(0.0) { best, reference in
+            guard reference.1 > 0 else { return best }
+            return sameDirection.reduce(best) { best, window in
+                reference.0.windows.reduce(best) { best, otherWindow in
+                    let a = window.deviation * sign
+                    let b = otherWindow.deviation * sign
+                    guard b > 0, abs(window.at.timeIntervalSince(otherWindow.at)) <= 600 else { return best }
+                    let confirmation = smoothstep((max(a, b) - 1.6) / 0.4) * smoothstep((min(a, b) - 0.6) / 0.4)
+                    return max(best, confirmation * reference.1)
+                }
+            }
+        }
+        let limited = clamp(x, to: -0.5...0.5)
+        return limited + max(sustained, corroboration) * (x - limited)
+    }
+
+    private static func dayEvidence(_ metric: Metric, samples: [MetricSample], entry: PersonalBaseline.Entry,
+                                    at now: Date, z: Double?, value: Double?, count: Int,
+                                    source: MetricEvidence.Source = .samples) -> MetricEvidence {
+        let last = samples.map(\.sampledAt).max()
+        let age = last.map { now.timeIntervalSince($0) }
+        return MetricEvidence(source: source, windowStart: samples.map(\.sampledAt).min(), metric: metric, dimension: .daytime,
+                              sampledAt: last, freshness: age.map(Freshness.daytimeLevel) ?? .missing,
+                              value: value, sampleCount: samples.count, windowCount: count, estimatedNight: false,
+                              deviation: z, baseline: entry, influence: z == nil ? 0 : age.map(Freshness.daytimeWeight) ?? 0,
+                              impact: .unavailable, scoreChange: 0, isSpikeSuppressed: false, gateSeverity: 0)
     }
 
     private static func makeEvidence(_ samples: [MetricSample], metric: Metric, dimension: Dimension,
@@ -284,9 +401,9 @@ public enum LocalVitalityEngine {
         }
         return .init(source: source, windowStart: samples.map(\.sampledAt).min(), metric: metric, dimension: dimension,
                      sampledAt: last?.sampledAt, freshness: freshness, value: value, sampleCount: samples.count,
-                     hrvWindowCount: metric.isHRV ? summary?.windows ?? 0 : 0,
+                     windowCount: summary?.windows ?? 0,
                      estimatedNight: samples.contains(where: \.estimatedNight), deviation: z, baseline: entry,
-                     influence: weight, impact: impact, scoreChange: points, gateSeverity: severity)
+                     influence: weight, impact: impact, scoreChange: points, isSpikeSuppressed: false, gateSeverity: severity)
     }
 
     private static func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {
@@ -343,10 +460,10 @@ public enum LocalVitalityEngine {
 }
 
 private extension MetricEvidence {
-    func withInfluence(_ weight: Double) -> Self {
+    func withDayImpact(weight: Double, impact: Impact, scoreChange: Double, suppressed: Bool) -> Self {
         .init(source: source, windowStart: windowStart, metric: metric, dimension: dimension,
               sampledAt: sampledAt, freshness: freshness, value: value, sampleCount: sampleCount,
-              hrvWindowCount: hrvWindowCount, estimatedNight: estimatedNight, deviation: deviation, baseline: baseline,
-              influence: weight, impact: impact, scoreChange: scoreChange, gateSeverity: gateSeverity)
+              windowCount: windowCount, estimatedNight: estimatedNight, deviation: deviation, baseline: baseline,
+              influence: weight, impact: impact, scoreChange: scoreChange, isSpikeSuppressed: suppressed, gateSeverity: gateSeverity)
     }
 }

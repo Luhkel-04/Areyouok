@@ -24,20 +24,25 @@ public struct AdvisorEvaluation: Sendable {
 public enum AdvisorService {
     public static func advice(for snapshot: VitalitySnapshot, provider: (any VitalityAdvisorProvider)?,
                               consent: any HealthDataPrivacyConsentManager, userNote: String? = nil,
-                              recentChecks: [RecentCheckSummary]? = nil) async -> VitalityAdvice {
-        await evaluate(snapshot, provider: provider, consent: consent, userNote: userNote, recentChecks: recentChecks).advice
+                              recentChecks: [RecentCheckSummary]? = nil, customContext: String? = nil,
+                              allowsSendingUserInput: Bool = false) async -> VitalityAdvice {
+        await evaluate(snapshot, provider: provider, consent: consent, userNote: userNote, recentChecks: recentChecks,
+                       customContext: customContext, allowsSendingUserInput: allowsSendingUserInput).advice
     }
 
     public static func evaluate(_ snapshot: VitalitySnapshot, provider: (any VitalityAdvisorProvider)?,
                                 consent: any HealthDataPrivacyConsentManager, userNote: String? = nil,
-                                recentChecks: [RecentCheckSummary]? = nil) async -> AdvisorEvaluation {
+                                recentChecks: [RecentCheckSummary]? = nil, customContext: String? = nil,
+                                allowsSendingUserInput: Bool = false) async -> AdvisorEvaluation {
         let local = LocalAdvisor.advice(for: snapshot)
         guard local.cautionLevel != .safetyAlert, snapshot.score != nil, let provider,
               await consent.allowsSendingHealthSummary(), !Task.isCancelled else {
             return .init(advice: local, source: .local)
         }
         do {
-            let summary = AdvisorSummary(snapshot, userNote: userNote, recentChecks: recentChecks)
+            let summary = AdvisorSummary(snapshot, userNote: allowsSendingUserInput ? userNote : nil,
+                                         recentChecks: recentChecks,
+                                         customContext: allowsSendingUserInput ? customContext : nil)
             let response = try await provider.response(for: summary)
             if var advice = decodedAdvice(response, for: snapshot) {
                 if summary.userNote == nil { advice.extractedTags = nil }

@@ -46,7 +46,7 @@ final class ProfileBaselineTests: XCTestCase {
         XCTAssertEqual(entry.center, 322.5)
         let short = score([Fixture.sample(.sleepMinutes, 300, night: true)], using: base, profile: profile)
         let recovered = score([Fixture.sample(.sleepMinutes, 450, night: true)], using: base, profile: profile)
-        XCTAssertLessThan(try XCTUnwrap(short.score), 84)
+        XCTAssertLessThan(try XCTUnwrap(short.score), 75)
         XCTAssertGreaterThan(try XCTUnwrap(recovered.score) - XCTUnwrap(short.score), 5)
         XCTAssertFalse(baseline(Array(history.prefix(4)), profile: profile).entry(for: .sleepMinutes).isDrifted)
         XCTAssertTrue(baseline(Array(history.prefix(5)), profile: profile).entry(for: .sleepMinutes).isDrifted)

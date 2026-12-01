@@ -5,10 +5,10 @@ struct SelfCheckView: View {
     @Environment(\.dismiss) private var dismiss
     let store: AssessmentStore
     @State private var context: ActivityContext = .other
+    @State private var customContext = ""
     @State private var feeling: Feeling = .unreported
     @State private var note = ""
     @FocusState private var noteFocused: Bool
-    @ScaledMetric(relativeTo: .footnote) private var chipWidth = 87.0
 
     var body: some View {
         NavigationStack {
@@ -16,13 +16,7 @@ struct SelfCheckView: View {
                 if let alert = SafetyGuardrail.alert(for: feeling) {
                     Section { SafetyAlertView(advice: alert) }
                 }
-                Section("正在做什么") {
-                    Picker("场景", selection: $context) {
-                        ForEach(ActivityContext.options, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                }
+                activitySection
                 Section("现在的感觉") {
                     Picker("体感", selection: Binding(get: { feeling }, set: { selection in
                         feeling = selection
@@ -53,7 +47,7 @@ struct SelfCheckView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
-                        store.runSelfCheck(context: context, feeling: feeling, note: note)
+                        store.runSelfCheck(context: context, feeling: feeling, note: note, customContext: customContext)
                         dismiss()
                     }
                     .fontWeight(.semibold)
@@ -61,9 +55,39 @@ struct SelfCheckView: View {
             }
             .onAppear {
                 context = store.snapshot.context
+                customContext = store.savedCustomContext() ?? ""
                 feeling = store.snapshot.feeling
             }
         }
+    }
+
+    private var activitySection: some View {
+        Section {
+            Picker("场景", selection: $context) {
+                ForEach(ActivityContext.options, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            if context == .other {
+                TextField("输入具体活动，如：通勤、阅读、带娃", text: $customContext)
+                    .onChange(of: customContext) { _, text in
+                        if text.count > ActivityContext.customContextCharacterLimit {
+                            customContext = ActivityContext.other.normalizedCustomContext(text) ?? ""
+                        }
+                    }
+                    .accessibilityLabel("具体活动")
+            }
+        } header: {
+            Text("正在做什么")
+        } footer: {
+            if context == .other {
+                Text(canSendUserInput && feeling != .unwell ? "活动名称可发送用于本次解读。" : "活动名称仅保存在本机。")
+            }
+        }
+    }
+
+    private var canSendUserInput: Bool {
+        store.mockProfile == nil && store.settings.allowsSending && store.settings.allowsSendingUserInput
     }
 
     private var noteSection: some View {
@@ -73,28 +97,12 @@ struct SelfCheckView: View {
             }), axis: .vertical)
             .lineLimit(1...3)
             .focused($noteFocused)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: chipWidth), spacing: 8)], alignment: .leading, spacing: 8) {
-                ForEach(SelfCheckNote.quickPhrases, id: \.self) { phrase in
-                    Button {
-                        let separator = note.isEmpty ? "" : "、"
-                        note += separator + phrase
-                    } label: {
-                        Text(phrase)
-                            .font(.footnote)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .background(.quaternary, in: Capsule())
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(note.contains(phrase) || note.count + phrase.count + (note.isEmpty ? 0 : 1) > SelfCheckNote.characterLimit)
-                }
-            }
         } header: {
             Text("顺口记一句（可选）")
         } footer: {
-            if store.mockProfile == nil, store.settings.allowsSending, store.settings.allowsSendingUserInput {
+            if canSendUserInput {
                 Text(feeling == .unreported
-                     ? "目前仅保存在本机。选择「状态正常」或「有点疲惫」后，识别到的通用短语可用于本次解读与提取标签。"
+                     ? "目前仅保存在本机。填写体感后，识别到的通用短语可用于本次解读与提取标签。"
                      : "原文留在本机。识别到的通用短语可用于本次解读与提取标签。")
             } else {
                 Text("仅保存在本机记录中，不会上传。")
@@ -103,7 +111,7 @@ struct SelfCheckView: View {
     }
 
     private var feelingOptions: [Feeling] {
-        store.snapshot.feeling == .unwell ? [.normal, .tired, .unwell] : [.unreported, .normal, .tired, .unwell]
+        store.snapshot.feeling == .unwell ? [.great, .normal, .tired, .unwell] : [.unreported, .great, .normal, .tired, .unwell]
     }
 }
 
@@ -125,6 +133,7 @@ extension Feeling {
     var title: String {
         switch self {
         case .unreported: "尚未填写"
+        case .great: "状态绝佳"
         case .normal: "状态正常"
         case .tired: "有点疲惫"
         case .unwell: "明显不适"

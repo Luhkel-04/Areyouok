@@ -64,13 +64,14 @@ public enum LocalAdvisor {
         case .paceDown: (headline, action) = ("放缓节奏", "降低活动强度，留意自己的感受。")
         case .normal: (headline, action) = ("按平常节奏活动", "随时留意体感变化。")
         }
-        let supported = snapshot.evidence.filter { $0.influence > 0 }
         let note: String
-        if supported.isEmpty { note = "数据不足，暂时无法估分。" }
-        else if snapshot.isLowConfidence { note = "仅依据日内数据，晨间底盘为临时参考。" }
+        if snapshot.score == nil { note = "数据不足，暂时无法估分。" }
+        else if snapshot.isLowConfidence { note = "夜间及睡眠依据不足，分数置信度较低。" }
         else if !snapshot.hasIntradayEvidence {
             note = "依据昨夜、日级或较早的样本，当前状态仍需结合体感。"
-        } else if snapshot.subscores.count < 2 { note = "晨间依据有缺项，已按可用样本估分。" }
+        } else if snapshot.subscores[.nightVitals] == nil || snapshot.subscores[.sleep] == nil {
+            note = "晨间依据有缺项，已按可用样本估分。"
+        }
         else { note = "结果依据本次可用样本。" }
         return .init(headline: snapshot.score == nil ? "数据不足" : headline, summary: note,
                      actionAdvice: [action], keyDrivers: snapshot.keyDrivers.map { $0.metric.label },
@@ -84,16 +85,16 @@ public enum LocalAdvisor {
             let name: String
             switch focus {
             case .nightVitals: name = "夜间体征"
-            case .daytime: name = "日内修正"
+            case .daytime: name = "日内状态"
             case .sleep: name = "睡眠恢复"
             }
             let value = Int(subscore.rounded())
-            let sign = focus == .daytime && value > 0 ? "+" : ""
-            title = "\(name) \(sign)\(value) 分"
+            let weight = snapshot.effectiveWeights[focus, default: 0].formatted(.percent.precision(.fractionLength(0)))
+            title = "\(name) \(value) 分 · 权重 \(weight)"
         } else {
             title = snapshot.score == nil ? "数据不足" : "本次活力评分"
         }
-        let note = snapshot.isLowConfidence ? "仅依据日内数据，尚未填写本次体感。" : "尚未填写本次体感。"
+        let note = snapshot.isLowConfidence ? "夜间及睡眠依据不足，尚未填写本次体感。" : "尚未填写本次体感。"
         return .init(headline: title, summary: note, actionAdvice: ["可以在即时自查中记录感受。"],
                      keyDrivers: snapshot.keyDrivers.map { $0.metric.label }, cautionLevel: .normal,
                      dataConfidenceNote: note)

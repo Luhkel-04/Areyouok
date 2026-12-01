@@ -7,19 +7,8 @@ struct HistoryView: View {
     @State private var days = 7
     @State private var selectedCheck: SelfCheckRecord?
 
-    private var domain: ClosedRange<Date> {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        let start = calendar.date(byAdding: .day, value: 1 - days, to: today) ?? today
-        let end = calendar.date(byAdding: .day, value: 1, to: today) ?? Date()
-        return start...end
-    }
-
-    private var values: [DailyAssessment] {
-        store.daily.filter { domain.contains($0.date) }.sorted { $0.date < $1.date }
-    }
-
     var body: some View {
+        let window = store.trendWindow(days: days)
         List {
             if let profile = store.mockProfile {
                 Section { Label("模拟数据 · \(profile.title)", systemImage: "testtube.2") }
@@ -30,11 +19,11 @@ struct HistoryView: View {
                     Text("14 天").tag(14)
                 }
                 .pickerStyle(.segmented)
-                if values.isEmpty {
+                if window.records.isEmpty {
                     Text("有活力分后，这里会按天显示记录。")
                         .foregroundStyle(.secondary)
                 } else {
-                    Chart(values) { item in
+                    Chart(window.records) { item in
                         BarMark(x: .value("日期", item.date, unit: .day),
                                 y: .value("活力分", item.score), width: .ratio(0.58))
                             .foregroundStyle(Color(red: 0.19, green: 0.40, blue: 0.33))
@@ -42,7 +31,7 @@ struct HistoryView: View {
                             .accessibilityLabel(item.date.formatted(date: .abbreviated, time: .omitted))
                             .accessibilityValue("\(item.score) 分")
                     }
-                    .chartXScale(domain: domain)
+                    .chartXScale(domain: window.domain)
                     .chartYScale(domain: 0...100)
                     .chartXAxis {
                         AxisMarks(values: .stride(by: .day, count: days == 7 ? 2 : 4)) {
@@ -59,13 +48,14 @@ struct HistoryView: View {
             } footer: {
                 Text("每天保留当天最近一次读到的有效活力分。")
             }
+            trendReviewSection(window)
             Section("自查记录") {
                 if store.selfChecks.isEmpty {
                     Text("完成第一次即时自查后，记录会出现在这里。")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(store.selfChecks) { entry in
-                    if entry.note != nil {
+                    if entry.note != nil || entry.context.normalizedCustomContext(entry.customContext) != nil {
                         Button {
                             selectedCheck = entry
                         } label: {
@@ -79,7 +69,7 @@ struct HistoryView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("查看随口记详情")
+                        .accessibilityHint("查看自查详情")
                     } else {
                         checkRow(entry)
                     }
@@ -93,22 +83,66 @@ struct HistoryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedCheck) { selected in
             let entry = store.selfChecks.first(where: { $0.id == selected.id }) ?? selected
-            if let note = entry.note {
-                NavigationStack {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            checkRow(entry)
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        checkRow(entry)
+                        if let note = entry.note {
                             Text(note).textSelection(.enabled)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(24)
                     }
-                    .navigationTitle("随口记")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("关闭") { selectedCheck = nil }
-                        }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
+                }
+                .navigationTitle(entry.note == nil ? "自查详情" : "随口记")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("关闭") { selectedCheck = nil }
+                    }
+                }
+            }
+        }
+    }
+
+    private func trendReviewSection(_ window: TrendReviewWindow) -> some View {
+        let review = store.cachedTrendReview(for: days)
+        let status = store.trendReviewStatus(for: days)
+        return Section("近期模式复盘") {
+            if let review {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(review.insight.headline).font(.headline)
+                    Text(review.insight.patternSummary)
+                    Text(review.insight.weeklyAdvice).fontWeight(.medium)
+                    Text(review.insight.confidenceNote).font(.footnote).foregroundStyle(.secondary)
+                    Text("生成于 \(review.generatedAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if let latest = window.records.last?.date, latest > review.latestDailyDate {
+                        Text("有更新的日级记录。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
+                Text(alert.headline).font(.subheadline).foregroundStyle(.secondary)
+            } else if window.records.count < TrendSummary.minimumDays {
+                Text("累计满 3 天记录后，可生成跨天状态复盘")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else if let message = store.trendReviewUnavailableMessage {
+                Text(message).font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                switch status {
+                case .loading:
+                    ProgressView("正在生成 \(days) 天状态复盘…").font(.subheadline)
+                case .idle, .failed:
+                    if case .failed(let message) = status {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button(review == nil ? "生成 \(days) 天状态复盘" : "重新生成") {
+                        store.generateTrendReview(days: days)
                     }
                 }
             }
@@ -119,7 +153,8 @@ struct HistoryView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(entry.context.title) · \(entry.feeling.title)")
+                    let activity = entry.context.normalizedCustomContext(entry.customContext) ?? entry.context.title
+                    Text("\(activity) · \(entry.feeling.title)")
                     Text(entry.date.formatted(date: .abbreviated, time: .shortened))
                         .font(.footnote)
                         .foregroundStyle(.secondary)

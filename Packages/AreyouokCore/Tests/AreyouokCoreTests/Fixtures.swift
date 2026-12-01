@@ -19,8 +19,9 @@ enum Fixture {
         PersonalBaselineEngine(windowDays: days).build(history: history, at: now, calendar: calendar)
     }
     static func assess(_ samples: [MetricSample] = [], feeling: Feeling = .normal,
-                       check: QuickCheckSummary? = nil, history: [MetricSample] = []) -> VitalitySnapshot {
-        let input = AssessmentInput(samples: samples, quickCheck: check, context: .fitness, feeling: feeling)
+                       check: QuickCheckSummary? = nil, history: [MetricSample] = [],
+                       context: ActivityContext = .fitness) -> VitalitySnapshot {
+        let input = AssessmentInput(samples: samples, quickCheck: check, context: context, feeling: feeling)
         return LocalVitalityEngine.assess(input, baseline: baseline(history), at: now, calendar: calendar)
     }
 }
