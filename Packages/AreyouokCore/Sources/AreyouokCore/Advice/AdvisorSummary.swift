@@ -17,6 +17,11 @@ public struct AdvisorSummary: Encodable, Sendable {
     }
 
     public let score: Int?
+    public let morningBase: Double?
+    public let intradayDelta: Double
+    public let nightGateActive: Bool
+    public let intradayPositiveCapped: Bool
+    public let isLowConfidence: Bool
     public let subscores: [String: Double]
     public let evidence: [Evidence]
     public let context: ActivityContext
@@ -25,6 +30,11 @@ public struct AdvisorSummary: Encodable, Sendable {
 
     public init(_ snapshot: VitalitySnapshot) {
         score = snapshot.score
+        morningBase = snapshot.morningBase
+        intradayDelta = snapshot.intradayDelta
+        nightGateActive = snapshot.nightGate.isActive
+        intradayPositiveCapped = snapshot.intradayPositiveCapped
+        isLowConfidence = snapshot.isLowConfidence
         subscores = Dictionary(uniqueKeysWithValues: snapshot.subscores.map { ($0.key.rawValue, $0.value) })
         context = snapshot.context
         feeling = snapshot.feeling
@@ -40,7 +50,7 @@ public struct AdvisorSummary: Encodable, Sendable {
         quickCheck = snapshot.quickCheck.map {
             let age = now.timeIntervalSince($0.sampledAt)
             return Check(minutesAgo: minutes(since: $0.sampledAt),
-                         freshness: age <= 300 ? .realtime : (age <= 3600 ? .recent : .stale),
+                         freshness: Freshness.daytimeLevel(age: age),
                          meanBPM: $0.meanBPM, peakBPM: $0.peakBPM,
                          standardDeviationBPM: $0.standardDeviationBPM, changeBPM: $0.changeBPM)
         }
@@ -54,7 +64,7 @@ public enum AdvisorPrompt {
         let json = String(decoding: try encoder.encode(summary), as: UTF8.self)
         if summary.feeling == .unreported {
             return """
-            体感尚未填写。只从 subscores 的可用维度中选出最值得查看的一项。
+            体感尚未填写。只从 subscores 的可用维度中选一项；evidence 有有效日内依据时也可选 daytime。
             只返回 JSON 对象 {"focus":"维度名"}，维度可为 sleep、nightVitals 或 daytime。
             \(json)
             """
@@ -62,7 +72,10 @@ public enum AdvisorPrompt {
         return """
         结合体感、场景、相对个人基线的偏差与数据距今分钟数，用简短中文解读。保留本地分数。
         missing 表示缺失，overnight 表示夜间汇总，daily 表示日级静息心率，stale 表示较旧。缺分时说明数据不足。
-        夜间 HRV 优先 RMSSD，其次 SDNN。二者使用各自的对数基线，正偏离可体现恢复较佳。
+        当前分由 morningBase 加上有符号的 intradayDelta 后取整并限制到 0–100。subscores 只含晨间子分。
+        nightGateActive 为真时正向修正最多 6 分；intradayPositiveCapped 表示这次加分实际受到上限限制。
+        isLowConfidence 表示晨间数据缺失，底盘是临时参考值。门控是评分规则，不能据此作出诊断。
+        日间与夜间 HRV 均优先 RMSSD，其次 SDNN。分别使用各自的对数基线。
         isBuildingBaseline 为 true 表示个人历史不足，偏离度仍在估计中。
         feeling 为 unwell 时必须给出 safetyAlert，提示停止活动、休息、必要时就医，禁止建议继续高强度运动。
         \(SafetyGuardrail.disclaimer)

@@ -60,11 +60,16 @@ enum MockHealthDataSource {
             let daytime = offset == 0
                 ? now.addingTimeInterval(profile == .stale ? -7 * 3600 : -120)
                 : day.addingTimeInterval(14 * 3600)
-            data.samples += [
-                MetricSample(.heartRate, (tired ? 97 : 74) + variation * 3, at: daytime),
-                MetricSample(.hrvSDNN, (tired ? 28 : 45) + variation * 2,
-                             at: daytime.addingTimeInterval(-600))
-            ]
+            for index in 0..<6 {
+                let date = daytime.addingTimeInterval(Double(-index * 300))
+                guard date > wake else { continue }
+                let jitter = Double(index % 3 - 1)
+                data.samples += [
+                    MetricSample(.heartRate, (tired ? 97 : 74) + variation * 3 + jitter, at: date),
+                    MetricSample(.hrvSDNN, (tired ? 28 : 45) + variation * 2 + jitter, at: date),
+                    MetricSample(.hrvRMSSD, (tired ? 23 : offset == 0 && profile == .restored ? 56 : 38) + variation + jitter, at: date)
+                ]
+            }
         }
         return data
     }

@@ -31,9 +31,10 @@ public enum LocalAdvisor {
         let supported = snapshot.evidence.filter { $0.influence > 0 }
         let note: String
         if supported.isEmpty { note = "数据不足，暂时无法估分。" }
-        else if supported.allSatisfy({ [.overnight, .daily, .stale].contains($0.freshness) }) {
+        else if snapshot.isLowConfidence { note = "仅依据日内数据，晨间底盘为临时参考。" }
+        else if !snapshot.hasIntradayEvidence {
             note = "依据昨夜、日级或较早的样本，当前状态仍需结合体感。"
-        } else if snapshot.subscores.count < 3 { note = "部分维度缺失，已按可用样本估分。" }
+        } else if snapshot.subscores.count < 2 { note = "晨间依据有缺项，已按可用样本估分。" }
         else { note = "结果依据本次可用样本。" }
         return .init(headline: snapshot.score == nil ? "数据不足" : headline, summary: note,
                      actionAdvice: [action], keyDrivers: snapshot.keyDrivers.map { $0.metric.label },
@@ -43,18 +44,20 @@ public enum LocalAdvisor {
     // With no subjective report, render only facts from the current local snapshot.
     static func sensorSummary(_ snapshot: VitalitySnapshot, focus: Dimension? = nil) -> VitalityAdvice {
         let title: String
-        if let focus, let subscore = snapshot.subscores[focus] {
+        if let focus, let subscore = snapshot.presentationValue(for: focus) {
             let name: String
             switch focus {
             case .nightVitals: name = "夜间体征"
-            case .daytime: name = "日内状态"
+            case .daytime: name = "日内修正"
             case .sleep: name = "睡眠恢复"
             }
-            title = "\(name) \(Int(subscore.rounded())) 分"
+            let value = Int(subscore.rounded())
+            let sign = focus == .daytime && value > 0 ? "+" : ""
+            title = "\(name) \(sign)\(value) 分"
         } else {
             title = snapshot.score == nil ? "数据不足" : "本次活力评分"
         }
-        let note = "尚未填写本次体感。"
+        let note = snapshot.isLowConfidence ? "仅依据日内数据，尚未填写本次体感。" : "尚未填写本次体感。"
         return .init(headline: title, summary: note, actionAdvice: ["可以在即时自查中记录感受。"],
                      keyDrivers: snapshot.keyDrivers.map { $0.metric.label }, cautionLevel: .normal,
                      dataConfidenceNote: note)

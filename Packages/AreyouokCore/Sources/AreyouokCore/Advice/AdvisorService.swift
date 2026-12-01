@@ -64,7 +64,7 @@ public enum AdvisorService {
         if snapshot.feeling == .unreported {
             struct Focus: Decodable { let focus: Dimension }
             guard let focus = try? JSONDecoder().decode(Focus.self, from: data).focus,
-                  snapshot.subscores[focus] != nil else { return nil }
+                  snapshot.presentationValue(for: focus) != nil else { return nil }
             return LocalAdvisor.sensorSummary(snapshot, focus: focus)
         }
         guard let advice = try? JSONDecoder().decode(VitalityAdvice.self, from: data),

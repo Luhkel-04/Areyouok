@@ -3,6 +3,7 @@ import Foundation
 fileprivate struct BaselineSeries: Hashable, Sendable {
     let metric: Metric
     let night: Bool
+    var usesPreviousDay: Bool { !night && (metric == .heartRate || metric.isHRV || metric == .restingHeartRate) }
 
     init(_ metric: Metric, _ period: SamplePeriod) {
         self.metric = metric
@@ -26,11 +27,12 @@ public struct PersonalBaseline: Sendable {
 
     fileprivate let entries: [BaselineSeries: Entry]
     fileprivate let today: Date
-    fileprivate let previousResting: Entry
+    fileprivate let previousEntries: [BaselineSeries: Entry]
 
     public func entry(for metric: Metric, period: SamplePeriod = .daytime, referenceDay: Date? = nil) -> Entry {
-        if metric == .restingHeartRate, let referenceDay, referenceDay < today { return previousResting }
-        return entries[BaselineSeries(metric, period)]!
+        let key = BaselineSeries(metric, period)
+        if let referenceDay, referenceDay < today, let previous = previousEntries[key] { return previous }
+        return entries[key]!
     }
 
     public func deviation(for metric: Metric, value: Double, period: SamplePeriod = .daytime,
@@ -55,12 +57,12 @@ public struct PersonalBaselineEngine {
         var groups: [BaselineSeries: [Date: [MetricSample]]] = [:]
         for sample in history where sample.sampledAt <= now && sample.eligible {
             let day = sample.referenceDay(in: calendar, sleepSchedule: profile.sleepSchedule)
-            guard day < today, day >= (sample.metric == .restingHeartRate ? previousStart : start) else { continue }
-            groups[BaselineSeries(sample.metric, sample.period), default: [:]][day, default: []].append(sample)
+            let key = BaselineSeries(sample.metric, sample.period)
+            guard day < today, day >= (key.usesPreviousDay ? previousStart : start) else { continue }
+            groups[key, default: [:]][day, default: []].append(sample)
         }
         var entries: [BaselineSeries: PersonalBaseline.Entry] = [:]
-        let restingReference = PopulationReference.spec(for: .restingHeartRate, period: .daytime, profile: profile)
-        var previousResting = summarize(.restingHeartRate, days: [], reference: restingReference)
+        var previousEntries: [BaselineSeries: PersonalBaseline.Entry] = [:]
         for metric in Metric.allCases {
             for period in [SamplePeriod.daytime, .night] {
                 let key = BaselineSeries(metric, period)
@@ -69,13 +71,13 @@ public struct PersonalBaselineEngine {
                 let reference = PopulationReference.spec(for: metric, period: period, profile: profile)
                 entries[key] = summarize(metric, days: daily.compactMap { $0.key >= start ? $0.value : nil },
                                          reference: reference)
-                if metric == .restingHeartRate {
-                    previousResting = summarize(metric, days: daily.compactMap { $0.key < yesterday ? $0.value : nil },
-                                                reference: restingReference)
+                if key.usesPreviousDay {
+                    previousEntries[key] = summarize(metric, days: daily.compactMap { $0.key < yesterday ? $0.value : nil },
+                                                     reference: reference)
                 }
             }
         }
-        return PersonalBaseline(entries: entries, today: today, previousResting: previousResting)
+        return PersonalBaseline(entries: entries, today: today, previousEntries: previousEntries)
     }
 
     private func summarize(_ metric: Metric, days: [Double],

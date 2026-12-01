@@ -15,8 +15,8 @@ extension MetricSample {
     var eligible: Bool {
         guard metric.accepts(value) else { return false }
         switch metric {
-        case .heartRate, .restingHeartRate, .hrvSDNN: return true
-        case .hrvRMSSD, .respiratoryRate, .oxygenPercent, .wristTemperature, .sleepMinutes, .awakeMinutes:
+        case .heartRate, .restingHeartRate, .hrvSDNN, .hrvRMSSD: return true
+        case .respiratoryRate, .oxygenPercent, .wristTemperature, .sleepMinutes, .awakeMinutes:
             return period == .night
         }
     }
@@ -38,12 +38,12 @@ public func hrvWindow(containing date: Date) -> Int {
     Int(floor(date.timeIntervalSinceReferenceDate / 300))
 }
 
-/// Both callers group by series and reference day first. An occupied HRV slot gets one vote.
+/// An occupied five-minute slot gets one vote for HRV and waking pulse.
 func modeledSummary(_ samples: [MetricSample]) -> (value: Double, windows: Int)? {
     guard let first = samples.first else { return nil }
-    if first.metric.isHRV, first.period == .night {
+    if first.metric.isHRV || (first.metric == .heartRate && first.period == .daytime) {
         let slots = Dictionary(grouping: samples) { hrvWindow(containing: $0.sampledAt) }
-        let centers = slots.values.map { median($0.map { log($0.value) }) }
+        let centers = slots.values.map { median($0.map { first.metric.modeled($0.value) }) }
         return (median(centers), slots.count)
     }
     return (median(samples.map { first.metric.modeled($0.value) }), 0)

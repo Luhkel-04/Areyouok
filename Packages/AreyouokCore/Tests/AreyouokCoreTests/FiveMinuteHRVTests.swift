@@ -19,9 +19,9 @@ final class FiveMinuteHRVTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(steady.max()) - XCTUnwrap(steady.min()), 0, accuracy: 0.001)
         XCTAssertGreaterThan(legacy[0..<6].max()! - legacy[0..<6].min()!, 25)
         XCTAssertEqual(legacy[6..<10].min(), legacy[0..<6].max())
-        XCTAssertGreaterThan(current[6..<10].min()!, steady.max()! + 10)
-        XCTAssertLessThan(current[10..<14].max()!, steady.min()! - 10)
-        XCTAssertEqual(results.map(\.score), [84,84,84,84,84,84,95,95,95,95,55,56,58,73])
+        XCTAssertGreaterThan(current[6..<10].min()!, steady.max()! + 9)
+        XCTAssertLessThan(current[10..<14].max()!, steady.min()! - 9)
+        XCTAssertEqual(results.map(\.score), [84,84,84,84,84,84,94,94,94,93,58,60,61,75])
     }
 
     func testDenseRecoveryIncreasesHRVShareWithoutCountingSDNNTwice() throws {

@@ -155,7 +155,9 @@ enum HealthSampleProcessing {
             switch sample.metric {
             case .respiratoryRate where !isNight, .oxygenPercent where !isNight:
                 return nil
-            case .hrvRMSSD where !isNight:
+            case .heartRate where !isNight && episode?.interval.contains(sample.sampledAt) == true,
+                 .hrvRMSSD where !isNight && episode?.interval.contains(sample.sampledAt) == true,
+                 .hrvSDNN where !isNight && episode?.interval.contains(sample.sampledAt) == true:
                 return nil
             default:
                 return MetricSample(sample.metric, sample.value, at: sample.sampledAt,

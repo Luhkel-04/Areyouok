@@ -325,7 +325,8 @@ final class AssessmentStore {
         }
         let sleep = data.latestSleep(at: now)
         let updated = LocalVitalityEngine.assess(
-            AssessmentInput(samples: data.samples, sleepStages: sleep?.stages, context: context, feeling: feeling),
+            AssessmentInput(samples: data.samples, sleepStages: sleep?.stages, context: context, feeling: feeling,
+                            mainSleep: sleep?.interval),
             baseline: baseline, profile: userProfile, at: now, calendar: calendar
         )
         if let advisedSnapshot, !canApplyAdvice(from: advisedSnapshot, to: updated) { cancelAdvice() }
@@ -486,7 +487,8 @@ final class AssessmentStore {
             let sampledAt = index == 0 ? now : afternoon
             let baseline = PersonalBaselineEngine().build(history: data.samples, profile: userProfile,
                                                            at: sampledAt, calendar: calendar)
-            let result = LocalVitalityEngine.assess(AssessmentInput(samples: data.samples), baseline: baseline,
+            let result = LocalVitalityEngine.assess(AssessmentInput(samples: data.samples, mainSleep: data.latestSleep(at: sampledAt)?.interval),
+                                                    baseline: baseline,
                                                     profile: userProfile, at: sampledAt, calendar: calendar)
             return result.score.map { DailyAssessment(date: sampledAt, score: $0) }
         }

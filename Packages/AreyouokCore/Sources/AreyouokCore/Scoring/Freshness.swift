@@ -13,19 +13,24 @@ public enum Freshness: String, Codable, Sendable {
             return sample.referenceDay(in: calendar, sleepSchedule: sleepSchedule) == calendar.startOfDay(for: now)
                 ? .overnight : .stale
         }
-        switch now.timeIntervalSince(sample.sampledAt) {
-        case ...300: return .realtime
+        return daytimeLevel(age: now.timeIntervalSince(sample.sampledAt))
+    }
+
+    static func daytimeLevel(age: TimeInterval) -> Self {
+        switch age {
+        case ..<0: return .missing
+        case ...900: return .realtime
         case ...3600: return .recent
         default: return .stale
         }
     }
 
-    /// Daytime evidence has full weight for 5 minutes and fades to zero by 6 hours.
+    /// Daytime influence is full through 15 minutes and reaches zero at four hours.
     static func daytimeWeight(age: TimeInterval) -> Double {
         guard age >= 0 else { return 0 }
-        if age <= 300 { return 1 }
-        if age <= 3600 { return 1 - 0.4 * (age - 300) / 3300 }
-        return max(0, 0.6 * (21600 - age) / 18000)
+        if age <= 900 { return 1 }
+        if age <= 3600 { return 1 - 0.4 * (age - 900) / 2700 }
+        return max(0, 0.6 * (14400 - age) / 10800)
     }
 
     static func dailyWeight(_ sample: MetricSample, at now: Date, calendar: Calendar) -> Double {

@@ -24,9 +24,19 @@ struct AdviceReference: Codable {
 
     let score: Int?
     let evidence: [Evidence]
+    let morningBase: Double?
+    let intradayDelta: Double?
+    let nightGateActive: Bool?
+    let intradayPositiveCapped: Bool?
+    let isLowConfidence: Bool?
 
     init(_ snapshot: VitalitySnapshot) {
         score = snapshot.score
+        morningBase = snapshot.morningBase
+        intradayDelta = snapshot.intradayDelta
+        nightGateActive = snapshot.nightGate.isActive
+        intradayPositiveCapped = snapshot.intradayPositiveCapped
+        isLowConfidence = snapshot.isLowConfidence
         evidence = snapshot.evidence.compactMap {
             guard $0.influence > 0, let deviation = $0.deviation else { return nil }
             return .init(metric: $0.metric, dimension: $0.dimension, deviation: deviation)
@@ -36,6 +46,10 @@ struct AdviceReference: Codable {
     func hasChanged(from previous: Self) -> Bool {
         guard let score, let previousScore = previous.score else { return false }
         if abs(score - previousScore) >= 8 { return true }
+        if changed(morningBase, previous.morningBase, by: 8) || changed(intradayDelta, previous.intradayDelta, by: 8) {
+            return true
+        }
+        if let old = previous.nightGateActive, nightGateActive != old { return true }
         return evidence.contains { current in
             previous.evidence.contains {
                 $0.metric == current.metric && $0.dimension == current.dimension
@@ -46,12 +60,22 @@ struct AdviceReference: Codable {
 
     func matchesAdvice(_ previous: Self) -> Bool {
         score != nil && score == previous.score && evidence.count == previous.evidence.count
+            && nightGateActive == previous.nightGateActive
+            && intradayPositiveCapped == previous.intradayPositiveCapped
+            && isLowConfidence == previous.isLowConfidence
+            && !changed(morningBase, previous.morningBase, by: 1)
+            && !changed(intradayDelta, previous.intradayDelta, by: 1)
             && evidence.allSatisfy { current in
                 previous.evidence.contains {
                     $0.metric == current.metric && $0.dimension == current.dimension
                         && abs($0.deviation - current.deviation) < 1
                 }
             }
+    }
+
+    private func changed(_ lhs: Double?, _ rhs: Double?, by threshold: Double) -> Bool {
+        guard let lhs, let rhs else { return false } // Legacy references use the total and deviations.
+        return abs(lhs - rhs) >= threshold
     }
 }
 

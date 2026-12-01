@@ -125,12 +125,13 @@ final class HealthKitDataSource {
         if records == nil { failures.formUnion([.sleepMinutes, .awakeMinutes]) }
         var data = HealthData(readings: .init(quantities: raw, sleep: records ?? []))
         data.reclassify(calendar: calendar, schedule: schedule)
-        let nativeSlots = Set(data.samples.filter { $0.metric == .hrvRMSSD && $0.metric.accepts($0.value) }
+        let nativeRMSSD = data.samples.filter { $0.metric == .hrvRMSSD && $0.metric.accepts($0.value) }
+        let nativeSlots = Set(nativeRMSSD.filter { $0.period == .night }
             .map { hrvWindow(containing: $0.sampledAt) })
         let windows = HealthSampleProcessing.hrvWindows(sleep: data.sleep, from: start, through: now,
                                                         calendar: calendar, schedule: schedule)
         let heartbeats = try await readRMSSD(windows: windows, at: now, nativeSlots: nativeSlots)
-        if !nativeSlots.isEmpty || !heartbeats.samples.isEmpty {
+        if !nativeRMSSD.isEmpty || !heartbeats.samples.isEmpty {
             failures.remove(.hrvRMSSD)
         } else if heartbeats.failed || records == nil { failures.insert(.hrvRMSSD) }
         if failures.count == Metric.allCases.count { throw HealthReadError.unavailable }

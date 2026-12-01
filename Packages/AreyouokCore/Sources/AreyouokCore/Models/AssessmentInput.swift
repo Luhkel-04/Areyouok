@@ -82,19 +82,35 @@ public struct QuickCheckSummary: Sendable {
     }
 }
 
+public struct NapSummary: Sendable {
+    public let interval: DateInterval
+    public let asleepMinutes: Double
+
+    public init?(interval: DateInterval, asleepMinutes: Double) {
+        guard Metric.sleepMinutes.accepts(asleepMinutes), asleepMinutes > 0,
+              asleepMinutes * 60 <= interval.duration else { return nil }
+        self.interval = interval
+        self.asleepMinutes = asleepMinutes
+    }
+}
+
 public struct AssessmentInput: Sendable {
     public let samples: [MetricSample]
     public let sleepStages: SleepStages?
     public let quickCheck: QuickCheckSummary?
+    public let mainSleep: DateInterval?
+    public let nap: NapSummary?
     public let context: ActivityContext
     public let feeling: Feeling
 
     public init(samples: [MetricSample] = [], sleepStages: SleepStages? = nil,
                 quickCheck: QuickCheckSummary? = nil, context: ActivityContext = .other,
-                feeling: Feeling = .unreported) {
+                feeling: Feeling = .unreported, mainSleep: DateInterval? = nil, nap: NapSummary? = nil) {
         self.samples = samples
         self.sleepStages = sleepStages
         self.quickCheck = quickCheck
+        self.mainSleep = mainSleep
+        self.nap = nap
         self.context = context
         self.feeling = feeling
     }

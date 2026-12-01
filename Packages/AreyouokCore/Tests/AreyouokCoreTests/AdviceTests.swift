@@ -28,7 +28,7 @@ final class AdviceTests: XCTestCase {
         XCTAssertEqual(snapshot.feeling, .unreported)
         let hostile = #"{"focus":"daytime","headline":"医疗建议","actionAdvice":["医疗建议"]}"#
         let expected = AdvisorService.resolve(hostile, for: snapshot)
-        XCTAssertEqual(expected.headline, "日内状态 84 分")
+        XCTAssertEqual(expected.headline, "日内修正 0 分")
         XCTAssertFalse(try String(decoding: JSONEncoder().encode(expected), as: UTF8.self).contains("医疗建议"))
         let remote = await AdvisorService.evaluate(snapshot, provider: Provider(.success(hostile)), consent: Consent(granted: true))
         XCTAssertEqual(remote.advice, expected)
@@ -123,7 +123,8 @@ final class AdviceTests: XCTestCase {
     }
     func testTiredFeelingAndLowScoreLocalAdvice() {
         XCTAssertEqual(LocalAdvisor.advice(for: Fixture.assess([pulse], feeling: .tired)).cautionLevel, .paceDown)
-        XCTAssertEqual(LocalAdvisor.advice(for: Fixture.assess([Fixture.sample(.heartRate, 200)])).cautionLevel, .restNow)
+        let veryShortSleep = Fixture.sample(.sleepMinutes, 90, night: true)
+        XCTAssertEqual(LocalAdvisor.advice(for: Fixture.assess([veryShortSleep, Fixture.sample(.heartRate, 200)])).cautionLevel, .restNow)
         let night = LocalAdvisor.advice(for: Fixture.assess([Fixture.sample(.sleepMinutes, 450, night: true)]))
         XCTAssertTrue(night.dataConfidenceNote.contains("昨夜"))
     }
@@ -136,7 +137,7 @@ final class AdviceTests: XCTestCase {
         let baseline = PersonalBaselineEngine().build(history: history, profile: profile,
                                                        at: Fixture.now, calendar: Fixture.calendar)
         XCTAssertTrue(baseline.entry(for: .sleepMinutes).isDrifted)
-        let input = AssessmentInput(samples: [pulse, Fixture.sample(.hrvRMSSD, 53, night: true),
+        let input = AssessmentInput(samples: [Fixture.sample(.heartRate, 75, age: 4000), Fixture.sample(.hrvRMSSD, 53, night: true),
                                               Fixture.sample(.hrvSDNN, 13, night: true),
                                               Fixture.sample(.sleepMinutes, 300, night: true)],
                                     quickCheck: check, feeling: .unwell)
@@ -144,7 +145,9 @@ final class AdviceTests: XCTestCase {
                                                   at: Fixture.now, calendar: Fixture.calendar)
         let summary = AdvisorSummary(snapshot)
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(summary)) as? [String: Any])
-        XCTAssertEqual(Set(obj.keys), ["context","feeling","subscores","score","evidence","quickCheck"])
+        XCTAssertEqual(Set(obj.keys), ["context", "feeling", "subscores", "score", "evidence", "quickCheck",
+                                       "morningBase", "intradayDelta", "nightGateActive", "intradayPositiveCapped", "isLowConfidence"])
+        XCTAssertEqual(Set(try XCTUnwrap(obj["subscores"] as? [String: Double]).keys), ["sleep", "nightVitals"])
         let evidence = try XCTUnwrap(obj["evidence"] as? [[String: Any]])
         let keys: Set<String> = ["metric","dimension","minutesAgo","freshness","deviation","isBuildingBaseline"]
         XCTAssertEqual(Set(evidence.flatMap(\.keys)), keys)
