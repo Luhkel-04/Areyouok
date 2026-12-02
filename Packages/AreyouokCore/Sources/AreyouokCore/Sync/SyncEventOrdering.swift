@@ -39,9 +39,16 @@ public struct SyncedSelfCheck: Codable, Equatable, Sendable {
 
 public extension QuickCheckSummary {
     func supersedes(_ previous: Self?, stamp: SyncStamp, previousStamp: SyncStamp?) -> Bool {
+        SyncedQuickCheck(stamp: stamp, summary: self)
+            .supersedes(previousSampledAt: previous?.sampledAt, previousStamp: previousStamp)
+    }
+}
+
+public extension SyncedQuickCheck {
+    func supersedes(previousSampledAt: Date?, previousStamp: SyncStamp?) -> Bool {
         guard previousStamp?.eventID != stamp.eventID else { return false }
-        guard let previous else { return true }
-        if sampledAt != previous.sampledAt { return sampledAt > previous.sampledAt }
+        guard let previousSampledAt else { return true }
+        if summary.sampledAt != previousSampledAt { return summary.sampledAt > previousSampledAt }
         return previousStamp.map { stamp > $0 } ?? true
     }
 }

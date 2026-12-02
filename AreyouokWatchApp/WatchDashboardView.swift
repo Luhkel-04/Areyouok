@@ -3,83 +3,90 @@ import AreyouokCore
 
 struct WatchDashboardView: View {
     let store: WatchAssessmentStore
-    let detector: QuickCheckSession
-    private enum Page: Hashable { case detection, check }
-    @State private var path: [Page] = []
+    let openCheck: () -> Void
 
     var body: some View {
-        NavigationStack(path: $path) {
-            ScrollView {
-                VStack(spacing: 7) {
-                    if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                        Text(alert.headline).font(.headline)
-                        Text(alert.actionAdvice.joined(separator: " ")).font(.caption)
-                    } else {
-                        ring
-                        if let level = store.snapshot.level { Text(level.statusWord).font(.headline) }
-                        if store.headline != "数据不足" { Text(store.headline).font(.caption) }
-                        if let sampledAt = store.snapshot.evidence.filter({ $0.influence > 0 }).compactMap(\.sampledAt).max() {
-                            Text("最近采样 \(sampledAt, style: .relative)前").font(.caption2)
-                        }
+        GeometryReader { geometry in
+            let compact = geometry.size.height < 175
+            let showsHealthButton = !store.requestedAccess || store.status != nil
+            let reservedHeight: CGFloat = (store.snapshot.level == nil ? 42 : 55) + (showsHealthButton ? 17 : 0)
+            let diameter = max(0, min(geometry.size.width * 0.63, geometry.size.height * 0.63,
+                                      geometry.size.height - reservedHeight))
+            VStack(spacing: compact ? 4 : 6) {
+                if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
+                    WatchSafetyAlertCard(advice: alert)
+                    Button("体感自查", action: openCheck).buttonStyle(WatchPrimaryButtonStyle())
+                } else {
+                    ring(diameter: diameter)
+                    if let level = store.snapshot.level {
+                        Text(level.statusWord).font(.footnote.weight(.semibold))
                     }
-                    NavigationLink("即时检测", value: Page.detection)
-                    NavigationLink("体感自查", value: Page.check)
-                    if let status = store.status { Text(status).font(.caption2) }
-                    if let issue = store.storageIssue { Text(issue).font(.caption2) }
-                    if !store.requestedAccess || store.status != nil {
+                    dimensions(compact: compact)
+                    if showsHealthButton {
                         Button("连接苹果健康") { Task { await store.requestAccess() } }
+                            .buttonStyle(.plain)
+                            .font(.caption2.weight(.semibold))
                             .disabled(store.requestingAccess)
+                            .accessibilityHint(store.status ?? "")
                     }
                 }
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 5)
             }
-            .foregroundStyle(tone.prefersDarkText ? Color.black : Color.white)
-            .background { background.ignoresSafeArea() }
-            .navigationDestination(for: Page.self) { page in
-                switch page {
-                case .detection: QuickCheckView(session: detector, store: store)
-                case .check: WatchSelfCheckView(store: store)
-                }
-            }
-        }
-        .onChange(of: store.snapshot.feeling) { _, feeling in
-            if feeling == .unwell {
-                detector.cancel()
-                path.removeAll()
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 10)
         }
     }
 
-    private var tone: SRGBColor { OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 75)) }
-    private var base: Color { store.snapshot.score == nil ? Color(white: 0.9) : Color(tone) }
-    @ViewBuilder private var background: some View {
-        if #available(watchOS 11, *) {
-            MeshGradient(width: 2, height: 2, points: [[0, 0], [1, 0], [0, 1], [1, 1]],
-                         colors: [base, Color(white: 0.95), base, base])
-        } else {
-            LinearGradient(colors: [Color(white: 0.95), base], startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
-    }
-
-    private var ring: some View {
+    private func ring(diameter: CGFloat) -> some View {
         let score = store.snapshot.score
+        let line: CGFloat = diameter < 110 ? 10 : 12
         return ZStack {
-            Circle().stroke(Color.black.opacity(0.12), lineWidth: 6)
+            Circle().strokeBorder(.black.opacity(0.12), lineWidth: line)
             if let score {
-                Circle().trim(from: 0, to: Double(score) / 100)
-                    .stroke(Color(OKLCHColorInterpolator.accentColor(for: Double(score))), lineWidth: 6)
-                    .rotationEffect(.degrees(-90))
-                Text("\(score)").font(.system(size: 38, weight: .semibold, design: .rounded))
-            } else { Text("数据不足").font(.caption) }
+                if score > 0 {
+                    Circle().inset(by: line / 2).trim(from: 0, to: Double(score) / 100)
+                        .stroke(WatchAppearance.accent(score), style: StrokeStyle(lineWidth: line, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                Text(score, format: .number)
+                    .font(.system(size: diameter * 0.49, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+            } else { Text("数据不足").font(.caption.weight(.semibold)) }
         }
-        .frame(width: 84, height: 84)
+        .frame(width: diameter, height: diameter)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(score.map { "活力 \($0) 分" } ?? "数据不足")
     }
-}
 
-private extension Color {
-    init(_ rgb: SRGBColor) { self.init(red: rgb.red, green: rgb.green, blue: rgb.blue) }
+    private func dimensions(compact: Bool) -> some View {
+        HStack(spacing: 4) {
+            dimension("夜间", .nightVitals, compact: compact)
+            dimension("睡眠", .sleep, compact: compact)
+            dimension("日内", .daytime, compact: compact)
+        }
+        .padding(4)
+        .background(.white.opacity(0.42), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func dimension(_ label: String, _ key: AreyouokCore.Dimension, compact: Bool) -> some View {
+        let value = store.snapshot.subscores[key].map { Int($0.rounded()) }
+        let weight = store.snapshot.effectiveWeights[key, default: 0]
+        let score = Text(value.map { "\($0)" } ?? "—").font(.caption.weight(.semibold)).monospacedDigit()
+        let percent = Text(weight, format: .percent.precision(.fractionLength(0))).font(.system(size: 10))
+        return VStack(spacing: 0) {
+            Text(label).font(.system(size: 11))
+            if compact {
+                HStack(spacing: 2) {
+                    score
+                    if value != nil { percent }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            } else {
+                score
+                if value != nil { percent }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
 }

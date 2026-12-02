@@ -16,7 +16,12 @@ AreyouokApp/                 iOS 17+ SwiftUI 入口、HealthKit 能力和后台�
     ├── SelfCheckView.swift  即时自查表单
     ├── HistoryView.swift    趋势与自查记录
     └── SettingsView.swift   设置
-AreyouokWatchApp/            watchOS 10+ 主屏、体感自查、即时检测、本机评估与待发事件
+AreyouokWatchApp/            watchOS 10+，原生竖向翻页与检测、自查弹窗
+├── WatchDashboardView.swift 今日活力、安全提示及三维分数
+├── WatchAdvisorView.swift   建议、自查与检测入口
+├── WatchHistoryView.swift   7 天趋势、近期自查与复盘
+├── WatchVitalityBackground.swift  全屏暖色背景、卡片、主按钮及安全提示
+└── WatchAssessmentStore.swift     本机评估、历史与待发事件
 AreyouokWatchWidgets/        WidgetKit 圆形、角落和矩形表盘复杂功能
 SyncLayer/                  iPhone 与 Watch 共用的 WatchConnectivity 传输
 Packages/AreyouokCore/
@@ -25,7 +30,7 @@ Packages/AreyouokCore/
 │   ├── Models/              MetricSample、AssessmentInput、QuickCheckSummary、NapSummary、UserProfile、SleepSchedule
 │   ├── Baseline/            MetricAggregation、PopulationReference、PersonalBaselineEngine、PersonalBaseline
 │   ├── Scoring/             HeartbeatRMSSD、Freshness、LocalVitalityEngine、VitalitySnapshot
-│   ├── Sync/                配对同步载荷与事件排序
+│   ├── Sync/                配对同步载荷、事件排序与脱敏历史
 │   ├── Safety/              SafetyGuardrail
 │   ├── Advice/              LocalAdvisor、AdvisorSummary、AdvisorService、DecisionAdvisor、TrendAdvisor、历史记录模型
 │   └── Color/               OKLCHColorInterpolator、SRGBColor
@@ -71,6 +76,8 @@ Packages/AreyouokCore/
 
 1. Watch 和 iPhone 编译同一份 HealthKit 读取与样本归日代码。watchOS 27 起可读原生 RMSSD。双方沿用同一套逐跳补缺、SDNN 回退和个人基线规则。Watch 使用最近同步的档案，首次离线使用中性档案。Watch 原始样本留在内存中；本地评估使用已有新鲜度规则，锁屏时回前台补读。
 2. 日常 HealthKit 读取只申请读取权限。首次按「开始检测」时单独申请临时 Workout 会话所需的权限。会话只收集心率，使用单调时钟倒计时，以传感器采样时间去重和聚合。退出路径统一清理并丢弃 builder，系统恢复回调也走停止和丢弃。只有正常收尾且摘要合格时才更新评分并发送。
-3. iPhone 在配对会话激活时及状态变化后发布完整 application context，可达时同时发送即时消息。Watch 先持久化检测和自查事件，可达时发带回执的即时消息，失败或不可达时进入系统队列。iPhone 在受保护历史中保存收到的记录及其事件 ID，写入后回执；锁屏写入失败时，Watch 保留待发事件。自查按事件时间排序，同时间明显不适优先。已解除前，过期数据和未填体感均无法清除明显不适。
-4. iPhone 的真实历史和模拟状态各自维护。表端发来的真实明显不适会覆盖模拟画面中的日常建议。检测摘要只有在真实模式下参与方案 A+ 的日内评分。AI 短句最多显示 60 分钟，须与本地分档及当前自查匹配。iPhone 清空建议后会发布新状态，Watch 也会按本地时间独立判定过期。
+3. iPhone 在配对会话激活时及状态变化后发布完整 application context，可达时同时发送即时消息。Watch 持久化事件后，可达时发带回执的即时消息，失败或不可达时进入系统队列，还更新独立的最新检测和自查快照。激活、进入前台和解锁时，iPhone 主动读取快照。三条通道共用原始事件 ID 和排序时间。校验接受最多 60 秒未来偏差，记录时间和评分采样时间钳到手机当前时间，新的排序时间单独保存。写入受保护的历史后才确认独立事件。快照同时包含明显不适与检测时先处理安全提示。
+4. iPhone 收到新检测后重算当前评估与当日记录，缺当日健康读取时尝试本地补读。锁屏接收的最新自查在能写入时保存，后续进入前台补读和解读。真实历史和模拟状态各自维护。表端真实明显不适仍优先显示，真实检测切回实际数据后按新鲜度参与评分。
 5. Watch App 将精简快照原子写入 App Group。评分、即时检测、自查和手机状态更新后请求重新生成组件时间线。WidgetKit 按系统预算刷新，已有快照会在快照更新满一小时、到本地午夜或参与评分的日内证据满四小时三者最早的时刻标记过期。明显不适优先并持续到更新后的明确体感。
+6. Watch 通过原生竖向 `TabView` 展示今日、建议和趋势。详情、检测、自查通过独立导航弹窗打开，避免与主页面的表冠翻页抢焦点。收到或提交明显不适后取消检测并返回今日护栏。暖色背景通过 tab 与导航容器覆盖屏幕，watchOS 11 起使用网格渐变，watchOS 10 使用线性与径向渐变。
+7. `PhoneState` 可携带精简 AI 建议、最近 7 天分数、最多 14 条脱敏自查和缓存复盘。AI 建议仅在同一自查、同一分档、同一本地日且距生成小于 60 分钟时使用。Watch 趋势按本地日合并有手机记录的日期和本机离线记录，自查按 UUID 合并并优先显示本机当时的评分。编码体积上限 16,384 字节。隐私字段与裁剪规则见 ADR-030。

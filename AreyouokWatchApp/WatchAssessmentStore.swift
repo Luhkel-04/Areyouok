@@ -13,6 +13,9 @@ final class WatchAssessmentStore {
         var check: SyncedSelfCheck?
         var quickCheck: QuickCheckSummary?
         var outbox: [SyncPayload] = []
+        var watchState: WatchState?
+        var phoneHistory: SyncedHistory?
+        var localHistory: SyncedHistory?
     }
 
     private var saved = Saved()
@@ -28,6 +31,7 @@ final class WatchAssessmentStore {
     @ObservationIgnored private var readHealthOnce = false
     @ObservationIgnored private var widgetSnapshot: WidgetVitalitySnapshot?
     @ObservationIgnored private var lastQueryAt: Date?
+    @ObservationIgnored private var publishedWatchState: WatchState?
     private let file = URL.applicationSupportDirectory.appendingPathComponent("watch-assessment.json")
     private(set) var snapshot: VitalitySnapshot
     private(set) var status: String?
@@ -43,23 +47,39 @@ final class WatchAssessmentStore {
         load()
         assess()
         connection.receive = { [weak self] in self?.receive($0) ?? false }
-        connection.ready = { [weak self] in self?.retryDelivery() }
+        connection.ready = { [weak self] in
+            self?.publishedWatchState = nil
+            self?.retryDelivery()
+        }
         connection.activate()
     }
 
-    var headline: String {
-        if let alert = SafetyGuardrail.alert(for: snapshot.feeling) { return alert.headline }
-        if let advice = saved.headline,
-           advice.matches(level: snapshot.level, check: saved.check, at: snapshot.assessedAt, calendar: .current) {
-            return advice.headline
-        }
-        return LocalAdvisor.advice(for: snapshot).headline
+    var phoneAdvice: SyncedHeadline? {
+        guard let advice = saved.headline,
+              advice.matches(level: snapshot.level, check: saved.check, at: Date(), calendar: .current) else { return nil }
+        return advice
+    }
+
+    var recentHistory: SyncedHistory {
+        (saved.phoneHistory ?? SyncedHistory()).merging(local: saved.localHistory ?? SyncedHistory(),
+                                                       at: Date(), calendar: .current)
     }
 
     private func load() {
         guard !loaded else { return }
         do {
             saved = try JSONDecoder().decode(Saved.self, from: Data(contentsOf: file))
+            if saved.watchState == nil {
+                var state = WatchState()
+                for payload in saved.outbox {
+                    if case .quickCheck(let summary) = payload.body {
+                        state.quickCheck = SyncedQuickCheck(stamp: payload.stamp, summary: summary)
+                    } else if case .selfCheck(let context, let feeling) = payload.body {
+                        state.selfCheck = SyncedSelfCheck(stamp: payload.stamp, context: context, feeling: feeling)
+                    }
+                }
+                saved.watchState = state
+            }
             loaded = true
             storageIssue = nil
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -90,7 +110,12 @@ final class WatchAssessmentStore {
 
     func retryDelivery() {
         load()
-        if persist() { saved.outbox.forEach(connection.deliver) }
+        guard persist() else { return }
+        saved.outbox.forEach(connection.deliver)
+        if let state = saved.watchState, state != publishedWatchState, !state.events.isEmpty,
+           connection.publish(SyncPayload(.watch(state)), sendImmediately: false) {
+            publishedWatchState = state
+        }
     }
 
     func requestAccess() async {
@@ -130,6 +155,7 @@ final class WatchAssessmentStore {
                 status = (error as? HealthReadError) == .protectedData ? "手表已锁定，解锁后补读。" : "健康数据暂时不可读。"
             }
             assess()
+            retryDelivery()
         }
         readTask = task
         await task.value
@@ -157,6 +183,18 @@ final class WatchAssessmentStore {
                                                     quickCheck: saved.quickCheck, context: saved.check?.context ?? .other,
                                                     feeling: saved.check?.feeling ?? .unreported, mainSleep: sleep?.interval),
                                               baseline: baseline, profile: profile, at: now, calendar: calendar)
+        if loaded, let score = snapshot.score {
+            var local = saved.localHistory ?? SyncedHistory()
+            let today = calendar.startOfDay(for: now)
+            if local.daily.last?.date != today || local.daily.last?.score != score,
+               let row = SyncedDailyScore(date: today, score: score) {
+                local.daily.removeAll { calendar.isDate($0.date, inSameDayAs: today) }
+                local.daily.append(row)
+                local.daily = Array(local.daily.suffix(7))
+                saved.localHistory = local
+                dirty = true
+            }
+        }
         // During cold launch keep the last measured complication until the first read returns.
         guard loaded else { return }
         if requestedAccess, !readHealthOnce, snapshot.score == nil, snapshot.feeling != .unwell,
@@ -178,9 +216,17 @@ final class WatchAssessmentStore {
         let check = SyncedSelfCheck(context: context, feeling: feeling)
         saved.check = check
         saved.headline = nil
+        var state = saved.watchState ?? WatchState()
+        state.selfCheck = check
+        saved.watchState = state
         saved.outbox.append(SyncPayload(.selfCheck(context: context, feeling: feeling), stamp: check.stamp))
-        dirty = true
         assess(updateWidget: true)
+        var local = saved.localHistory ?? SyncedHistory()
+        local.checks.insert(SyncedCheckRecord(id: check.stamp.eventID, date: check.stamp.timestamp,
+                                              context: context, feeling: feeling, score: snapshot.score), at: 0)
+        local.checks = Array(local.checks.prefix(14))
+        saved.localHistory = local
+        dirty = true
         retryDelivery()
         return !dirty
     }
@@ -189,7 +235,11 @@ final class WatchAssessmentStore {
         load()
         guard loaded else { return }
         saved.quickCheck = summary
-        saved.outbox.append(SyncPayload(.quickCheck(summary)))
+        let event = SyncPayload(.quickCheck(summary))
+        var state = saved.watchState ?? WatchState()
+        state.quickCheck = SyncedQuickCheck(stamp: event.stamp, summary: summary)
+        saved.watchState = state
+        saved.outbox.append(event)
         dirty = true
         assess(updateWidget: true)
         retryDelivery()
@@ -208,6 +258,7 @@ final class WatchAssessmentStore {
             saved.preferences = state.preferences
             if let check = state.check, check.supersedes(saved.check) { saved.check = check }
             saved.headline = state.advice
+            saved.phoneHistory = state.history
             if old != state.preferences { baselineDay = nil }
             if old.sleepSchedule != state.preferences.sleepSchedule {
                 readTask?.cancel()

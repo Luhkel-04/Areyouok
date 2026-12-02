@@ -110,17 +110,45 @@ final class AssessmentStore {
     }
 
     private func publishPhoneState(force: Bool = false) {
-        guard historyLoaded else { return }
-        let check = history.currentCheck
-        let state = PhoneState(profile: userProfile, check: check, advice: mockProfile == nil ? syncedHeadline : nil)
+        guard historyLoaded, !historyNeedsSave else { return }
+        let now = Date(), calendar = Calendar.current
+        let check = history.currentCheck.map { current in
+            // Older Watch builds require the check time not to exceed the phone envelope.
+            if let record = history.checks.first(where: { $0.id == current.stamp.eventID }),
+               record.date != current.stamp.timestamp {
+                return SyncedSelfCheck(stamp: .init(eventID: record.id, timestamp: record.date),
+                                       context: current.context, feeling: current.feeling)
+            }
+            return current
+        }
+        let advice = mockProfile == nil && settings.allowsSending ? syncedHeadline : nil
+        let recent = TrendReviewWindow(days: 7, records: history.daily, at: now, calendar: calendar)
+        let daily = recent.records.compactMap { SyncedDailyScore(date: $0.date, score: $0.score) }
+        let checks = history.checks.sorted { $0.date > $1.date }.prefix(14).map(SyncedCheckRecord.init)
+        let review = mockProfile == nil && settings.allowsSending && check?.feeling != .unwell
+            ? history.trendReviews?[7].map { SyncedTrendReview($0.insight) } : nil
+        let state = PhoneState(profile: userProfile, check: check, advice: advice,
+                               history: SyncedHistory(daily: daily, checks: checks, review: review))
         guard force || state != publishedState else { return }
         if connectivity.publish(SyncPayload(.phone(state))) { publishedState = state }
     }
 
     private func receiveWatchEvent(_ payload: SyncPayload) -> Bool {
-        loadHistoryIfNeeded()
         let now = Date()
-        guard payload.stamp.timestamp <= now else { return false }
+        guard SyncPayload.accepts(payload.stamp.timestamp, relativeTo: now) else { return false }
+        loadHistoryIfNeeded()
+        if case .watch(let state) = payload.body {
+            // A context carries two independent events. Process both even if one is already saved.
+            let results = state.events.map { applyWatchEvent($0, at: now, fromContext: true) }
+            resumeWatchSelfCheck()
+            return results.allSatisfy { $0 }
+        }
+        return applyWatchEvent(payload, at: now, fromContext: false)
+    }
+
+    private func applyWatchEvent(_ payload: SyncPayload, at now: Date, fromContext: Bool) -> Bool {
+        guard SyncPayload.accepts(payload.stamp.timestamp, relativeTo: now) else { return false }
+        let localDate = min(payload.stamp.timestamp, now)
         switch payload.body {
         case .selfCheck(let context, let feeling):
             let check = SyncedSelfCheck(stamp: payload.stamp, context: context, feeling: feeling)
@@ -130,47 +158,75 @@ final class AssessmentStore {
             guard historyLoaded || feeling == .unwell else { return false }
             let isCurrent = !alreadyRecorded && check.supersedes(history.currentCheck)
             if isCurrent {
+                let wasUnwell = history.currentCheck?.feeling == .unwell
+                historyNeedsSave = true
                 history.currentCheck = check
-                cancelSelfCheck()
-                cancelAdvice()
-                clearDecision()
-                if feeling == .unwell { cancelTrendReviews() }
-                updateAssessment()
+                history.pendingWatchCheckID = feeling == .unwell ? nil : check.stamp.eventID
+                if mockProfile == nil || feeling == .unwell || wasUnwell {
+                    cancelSelfCheck()
+                    cancelAdvice()
+                    clearDecision()
+                    if feeling == .unwell { cancelTrendReviews() }
+                    updateAssessment(at: mockProfile == nil ? now : snapshot.assessedAt)
+                }
             }
             if !alreadyRecorded {
                 // A delayed check has no contemporaneous phone assessment.
-                let recent = now.timeIntervalSince(check.stamp.timestamp) <= 60
+                let recent = now.timeIntervalSince(localDate) <= SyncPayload.clockTolerance
                 let measured = isCurrent && recent && mockProfile == nil ? snapshot : nil
-                let record = SelfCheckRecord(id: check.stamp.eventID, date: check.stamp.timestamp,
+                let record = SelfCheckRecord(id: check.stamp.eventID, date: localDate,
                                              context: context, feeling: feeling, score: measured?.score,
                                              sleepScore: measured?.subscores[.sleep],
                                              nightVitalsScore: measured?.subscores[.nightVitals],
                                              daytimeScore: measured?.subscores[.daytime], scoringModel: .adaptiveThreeDimension)
                 history.checks.append(record)
                 saveHistory(at: now)
-                if isCurrent, recent, feeling != .unwell, mockProfile == nil,
-                   UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable {
-                    refreshSubmittedCheck(record)
-                }
             } else if isCurrent || historyNeedsSave { saveHistory(at: now) }
+            if !fromContext { resumeWatchSelfCheck() }
         case .quickCheck(let summary):
-            guard historyLoaded else { return false }
-            if summary.supersedes(history.latestQuickCheck, stamp: payload.stamp, previousStamp: history.quickCheckStamp) {
-                history.latestQuickCheck = summary
+            let event = SyncedQuickCheck(stamp: payload.stamp, summary: summary)
+            guard historyLoaded, let clipped = event.summaryForScoring(at: now) else { return false }
+            if event.supersedes(previousSampledAt: history.quickCheckOriginalSampledAt ?? history.latestQuickCheck?.sampledAt,
+                                previousStamp: history.quickCheckStamp) {
+                history.latestQuickCheck = clipped
                 history.quickCheckStamp = payload.stamp
-                historyNeedsSave = true
+                history.quickCheckOriginalSampledAt = summary.sampledAt
+                saveHistory(at: now, publish: false)
                 if mockProfile == nil {
-                    updateAssessment()
-                    if now.timeIntervalSince(summary.sampledAt) < 4 * 3600 {
+                    updateAssessment(at: now)
+                    if now.timeIntervalSince(clipped.sampledAt) < 4 * 3600 {
                         updateTrend(at: now, calendar: .current)
-                        if !isSelfChecking { requestAdvice() }
+                        refreshAfterWatchDetection(at: now)
                     }
                 }
             }
             if historyNeedsSave { saveHistory(at: now) }
         default: return false
         }
+        publishPhoneState()
         return historyLoaded && !historyNeedsSave
+    }
+
+    private func refreshAfterWatchDetection(at now: Date) {
+        let hasToday = lastReadAt.map { Calendar.current.isDate($0, inSameDayAs: now) } ?? false
+        let needsRead = canRefreshInBackground && !hasToday && UIApplication.shared.isProtectedDataAvailable
+        // Let a self-check in the same application context take priority.
+        Task { [weak self] in
+            guard let self, mockProfile == nil else { return }
+            if needsRead {
+                _ = await refreshLocal()
+            }
+            if !isSelfChecking { requestAdvice() }
+            publishPhoneState()
+        }
+    }
+
+    private func resumeWatchSelfCheck() {
+        guard mockProfile == nil, !isSelfChecking, UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable, let id = history.pendingWatchCheckID,
+              history.currentCheck?.stamp.eventID == id, snapshot.feeling != .unwell,
+              let record = history.checks.first(where: { $0.id == id }) else { return }
+        refreshSubmittedCheck(record, fromWatch: true)
     }
 
     var advice: VitalityAdvice {
@@ -229,8 +285,10 @@ final class AssessmentStore {
     func refreshForeground() async {
         loadHistoryIfNeeded()
         if historyNeedsSave { saveHistory(at: Date()) }
+        connectivity.readApplicationContext()
         updateAssessment()
         refreshAdvisorKeyStatus()
+        resumeWatchSelfCheck()
         let read = await refreshLocal()
         guard read, !Task.isCancelled, !isSelfChecking, adviceTask == nil,
               UIApplication.shared.applicationState == .active else { return }
@@ -329,6 +387,7 @@ final class AssessmentStore {
         if mockProfile == nil {
             loadHistoryIfNeeded()
             history.currentCheck = check
+            history.pendingWatchCheckID = nil
             saveHistory(at: Date())
         } else { mockCheck = check }
         cancelSelfCheck()
@@ -347,6 +406,7 @@ final class AssessmentStore {
         if mockProfile == nil {
             loadHistoryIfNeeded()
             history.currentCheck = check
+            history.pendingWatchCheckID = nil
         } else { mockCheck = check }
         updateAssessment()
         let record = recordSelfCheck(check: check, note: note, customContext: customContext)
@@ -358,7 +418,7 @@ final class AssessmentStore {
         refreshSubmittedCheck(record)
     }
 
-    private func refreshSubmittedCheck(_ record: SelfCheckRecord) {
+    private func refreshSubmittedCheck(_ record: SelfCheckRecord, fromWatch: Bool = false) {
         let submittedSettings = settings
         isSelfChecking = true
         let id = selfCheckID
@@ -368,13 +428,22 @@ final class AssessmentStore {
             guard id == selfCheckID, !Task.isCancelled else { return }
             isSelfChecking = false
             selfCheckTask = nil
-            if read || (mockProfile == nil && snapshot.quickCheck != nil) {
+            if read || (mockProfile == nil && snapshot.quickCheck != nil) || (fromWatch && snapshot.score != nil) {
                 let updated = snapshot
-                updateSelfCheck(id: record.id) {
-                    $0.score = updated.score
-                    $0.sleepScore = updated.subscores[.sleep]
-                    $0.nightVitalsScore = updated.subscores[.nightVitals]
-                    $0.daytimeScore = updated.subscores[.daytime]
+                if fromWatch { history.pendingWatchCheckID = nil }
+                // A delayed upload cannot reconstruct a past assessment from today's measurements.
+                let recent = Date().timeIntervalSince(record.date) <= SyncPayload.clockTolerance
+                if !fromWatch || recent {
+                    updateSelfCheck(id: record.id) {
+                        $0.score = updated.score
+                        $0.sleepScore = updated.subscores[.sleep]
+                        $0.nightVitalsScore = updated.subscores[.nightVitals]
+                        $0.daytimeScore = updated.subscores[.daytime]
+                    }
+                } else {
+                    saveHistory(at: Date())
+                    requestAdvice()
+                    return
                 }
                 let canSendSubmittedInput = submittedSettings == settings
                 requestAdvice(recordID: record.id, userNote: canSendSubmittedInput ? record.note : nil,
@@ -400,6 +469,7 @@ final class AssessmentStore {
         clearDecision()
         defaults.set(encoded, forKey: "advisorSettings")
         settings = updated
+        publishPhoneState()
         refreshAdvisorKeyStatus()
     }
 
@@ -834,7 +904,10 @@ final class AssessmentStore {
             var saved = try historyFile.load()
             let ids = Set(saved.checks.map(\.id))
             saved.checks += history.checks.filter { !ids.contains($0.id) }
-            if let check = history.currentCheck, check.supersedes(saved.currentCheck) { saved.currentCheck = check }
+            if let check = history.currentCheck, check.supersedes(saved.currentCheck) {
+                saved.currentCheck = check
+                saved.pendingWatchCheckID = history.pendingWatchCheckID
+            }
             if let profile = saved.syncedPreferences {
                 healthProfile = profile.profile
                 userProfile = profilePreferences.profile(using: healthProfile)
@@ -851,7 +924,7 @@ final class AssessmentStore {
         }
     }
 
-    private func saveHistory(at date: Date) {
+    private func saveHistory(at date: Date, publish: Bool = true) {
         historyNeedsSave = true
         guard historyLoaded, UIApplication.shared.isProtectedDataAvailable else { return }
         history.trim(at: date, calendar: .current)
@@ -859,6 +932,7 @@ final class AssessmentStore {
             try historyFile.save(history)
             historyNeedsSave = false
             historyIssue = false
+            if publish { publishPhoneState() }
         } catch {
             historyIssue = true
         }

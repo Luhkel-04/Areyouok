@@ -20,19 +20,19 @@ final class ConnectivitySession: NSObject, WCSessionDelegate {
     }
 
     private func packet(_ payload: SyncPayload) -> [String: Any]? {
-        guard let data = try? JSONEncoder().encode(payload) else { return nil }
+        guard let data = try? payload.wireData() else { return nil }
         return ["payload": data]
     }
 
     @discardableResult
-    func publish(_ payload: SyncPayload) -> Bool {
+    func publish(_ payload: SyncPayload, sendImmediately: Bool = true) -> Bool {
         guard let session, session.activationState == .activated, let message = packet(payload) else { return false }
         #if os(iOS)
         guard session.isPaired, session.isWatchAppInstalled else { return false }
         #endif
         do {
             try session.updateApplicationContext(message)
-            if session.isReachable { session.sendMessage(message, replyHandler: nil, errorHandler: { _ in }) }
+            if sendImmediately, session.isReachable { session.sendMessage(message, replyHandler: nil, errorHandler: { _ in }) }
             return true
         } catch { return false }
     }
@@ -74,10 +74,8 @@ final class ConnectivitySession: NSObject, WCSessionDelegate {
     }
 
     private static func decode(_ data: Data?) -> SyncPayload? {
-        guard let data, data.count <= 16_384,
-              let payload = try? JSONDecoder().decode(SyncPayload.self, from: data),
-              payload.stamp.timestamp <= Date().addingTimeInterval(60) else { return nil }
-        return payload
+        guard let data else { return nil }
+        return try? SyncPayload.decodeWire(data, at: Date())
     }
 
     private func accept(_ data: Data?, acknowledge: Bool, reply: (([String: Any]) -> Void)? = nil) {

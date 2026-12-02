@@ -5,42 +5,120 @@ struct QuickCheckView: View {
     let session: QuickCheckSession
     let store: WatchAssessmentStore
     @State private var seconds = 30
+    @State private var result: QuickCheckSummary?
+    @State private var resultScore: Int?
+    @State private var breathingStart = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        Group {
+            if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
+                WatchSafetyAlertCard(advice: alert)
+            } else if session.lifecycle.id != nil {
+                monitoring
+            } else if let result {
+                completion(result)
+            } else {
+                standby
+            }
+        }
+        .padding(.horizontal, 8)
+        .watchNavigationBackground(score: store.snapshot.score)
+        .navigationTitle("即时检测")
+        .onChange(of: session.lifecycle.phase) { _, phase in
+            if phase == .running { breathingStart = Date() }
+        }
+        .onDisappear { session.cancel() }
+    }
+
+    private var standby: some View {
         ScrollView {
             VStack(spacing: 8) {
-                if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
-                    Text(alert.headline).font(.headline)
-                    Text(alert.actionAdvice.joined(separator: " ")).font(.caption)
+                HStack(spacing: 4) {
+                    ForEach([30, 60], id: \.self) { duration in
+                        Button { seconds = duration } label: {
+                            Text("\(duration) 秒")
+                                .font(.footnote.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 30)
+                                .foregroundStyle(seconds == duration ? .white : .black)
+                                .background(seconds == duration ? Color(white: 0.2) : .white.opacity(0.5), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(seconds == duration ? .isSelected : [])
+                    }
                 }
-                if session.lifecycle.id != nil {
-                    TimelineView(.animation(minimumInterval: 1 / 15, paused: reduceMotion)) { tick in
-                        let angle = tick.date.timeIntervalSinceReferenceDate * .pi / 4
-                        let inhale = sin(angle) >= 0
-                        ZStack {
-                            Circle().fill(Color.mint.opacity(0.3))
-                                .scaleEffect(reduceMotion ? 1 : 0.82 - 0.18 * cos(angle))
-                            Text(session.lifecycle.phase == .preparing ? "准备中" : inhale ? "吸气" : "呼气")
+                Text("戴紧手表，坐稳并放松手腕。").font(.caption)
+                Button("开始检测") {
+                    Task {
+                        await session.start(seconds: seconds) { summary in
+                            store.complete(summary)
+                            resultScore = store.snapshot.score
+                            result = summary
                         }
                     }
-                    .frame(height: 55)
-                    Text("剩余 \(session.remaining) 秒").monospacedDigit()
-                    Text(session.bpm.map { "\(Int($0.rounded())) 次／分" } ?? "等待心率").font(.caption)
-                    Button("取消检测") { session.cancel() }
-                } else {
-                    Picker("检测时长", selection: $seconds) {
-                        Text("30 秒").tag(30)
-                        Text("60 秒").tag(60)
-                    }
-                    Button("开始检测") {
-                        Task { await session.start(seconds: seconds, onResult: store.complete) }
-                    }
-                    if let message = session.message { Text(message).font(.caption) }
-                }
-            }.multilineTextAlignment(.center)
+                }.buttonStyle(WatchPrimaryButtonStyle())
+                if let message = session.message { Text(message).font(.caption2) }
+            }
         }
-        .navigationTitle("即时检测")
-        .onDisappear { session.cancel() }
+        .multilineTextAlignment(.center)
+    }
+
+    private var monitoring: some View {
+        GeometryReader { geometry in
+            let diameter = max(0, min(geometry.size.width * 0.74, geometry.size.height - 62))
+            VStack(spacing: 5) {
+                TimelineView(.animation(minimumInterval: 1 / 15, paused: reduceMotion)) { tick in
+                    let elapsed = reduceMotion ? Double(seconds - session.remaining) : tick.date.timeIntervalSince(breathingStart)
+                    let angle = elapsed * .pi / 4
+                    let progress = Double(max(0, min(seconds, session.remaining))) / Double(seconds)
+                    ZStack {
+                        Circle().strokeBorder(.black.opacity(0.12), lineWidth: 5)
+                        if progress > 0 {
+                            Circle().inset(by: 2.5).trim(from: 0, to: progress)
+                                .stroke(WatchAppearance.accent(store.snapshot.score ?? 75),
+                                        style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        }
+                        Circle().fill(.white.opacity(0.47))
+                            .scaleEffect(reduceMotion ? 0.75 : 0.75 - 0.12 * cos(angle))
+                        VStack(spacing: 1) {
+                            Text(session.bpm.map { "\(Int($0.rounded()))" } ?? "—")
+                                .font(.system(size: diameter * 0.30, weight: .bold, design: .monospaced))
+                            Text("BPM · \(session.remaining) 秒").font(.caption2.monospacedDigit())
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                .frame(width: diameter, height: diameter)
+                Text(breathingPrompt).font(.caption2.bold())
+                Button("取消检测") { session.cancel() }.buttonStyle(WatchPrimaryButtonStyle())
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var breathingPrompt: String {
+        switch session.lifecycle.phase {
+        case .preparing: "准备中"
+        case .finishing: "正在计算"
+        default: (seconds - session.remaining) % 8 < 4 ? "吸气" : "呼气"
+        }
+    }
+
+    private func completion(_ summary: QuickCheckSummary) -> some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("检测结果").font(.headline)
+                    Text("均值 \(Int(summary.meanBPM.rounded())) · 峰值 \(Int(summary.peakBPM.rounded())) BPM")
+                    Text("心率变化 \(summary.changeBPM.formatted(.number.sign(strategy: .always()).precision(.fractionLength(1)))) BPM")
+                    Text(resultScore.map { "活力 \($0) 分" } ?? "活力数据不足").fontWeight(.semibold)
+                }
+                .font(.caption2)
+                .watchCard()
+                if let issue = store.storageIssue { Text(issue).font(.caption2) }
+                Button("再测一次") { result = nil }.buttonStyle(WatchPrimaryButtonStyle())
+            }
+        }
     }
 }

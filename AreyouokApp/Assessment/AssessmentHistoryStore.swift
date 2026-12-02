@@ -142,6 +142,8 @@ struct AssessmentHistory: Codable {
     var currentCheck: SyncedSelfCheck?
     var latestQuickCheck: QuickCheckSummary?
     var quickCheckStamp: SyncStamp?
+    var quickCheckOriginalSampledAt: Date?
+    var pendingWatchCheckID: UUID?
     var syncedPreferences: SyncedPreferences?
 
     mutating func recordDaily(_ record: DailyAssessment, calendar: Calendar) {
