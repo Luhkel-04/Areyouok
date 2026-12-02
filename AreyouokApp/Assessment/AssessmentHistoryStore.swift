@@ -139,6 +139,10 @@ struct AssessmentHistory: Codable {
     var lastMorningAt: Date?
     var lastMorningSample: Date?
     var trendReviews: [Int: CachedTrendReview]?
+    var currentCheck: SyncedSelfCheck?
+    var latestQuickCheck: QuickCheckSummary?
+    var quickCheckStamp: SyncStamp?
+    var syncedPreferences: SyncedPreferences?
 
     mutating func recordDaily(_ record: DailyAssessment, calendar: Calendar) {
         let sameDay = { (existing: DailyAssessment) in calendar.isDate(existing.date, inSameDayAs: record.date) }

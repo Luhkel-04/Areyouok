@@ -16,7 +16,7 @@ final class HealthKitDataSource {
 
     private var quantities: [Quantity] {
         var result = Self.standardQuantities
-        if #available(iOS 27.0, *) {
+        if #available(iOS 27.0, watchOS 27.0, *) {
             result.append(.init(metric: .hrvRMSSD, type: HKQuantityType(.heartRateVariabilityRMSSD), unit: .secondUnit(with: .milli)))
         }
         return result
@@ -39,7 +39,9 @@ final class HealthKitDataSource {
 
     func requestAccess() async throws {
         var types = Set(readTypes.map { $0 as HKObjectType })
+        #if os(iOS)
         types.formUnion([HKCharacteristicType(.dateOfBirth), HKCharacteristicType(.biologicalSex)])
+        #endif
         try await store.requestAuthorization(toShare: [], read: types)
     }
 

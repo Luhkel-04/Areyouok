@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSHealthShareUsageDescription</key>
+	<string>在手表本机读取睡眠、心率和生命体征，离线计算活力分。</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>即时检测需要临时开启体能训练会话来读取心率。检测结束会丢弃会话，不保存训练记录。</string>
+	<key>WKBackgroundModes</key>
+	<array>
+		<string>workout-processing</string>
+	</array>
+</dict>
+</plist>

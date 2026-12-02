@@ -29,6 +29,17 @@
 		000000000000000000000058 /* SelfCheckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000057 /* SelfCheckView.swift */; };
 		00000000000000000000005A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000059 /* SettingsView.swift */; };
 		00000000000000000000005F /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000005E /* RootTabView.swift */; };
+		000000000000000000000103 /* WatchAssessmentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000102 /* WatchAssessmentStore.swift */; };
+		000000000000000000000105 /* QuickCheckSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000104 /* QuickCheckSession.swift */; };
+		000000000000000000000107 /* WatchDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000106 /* WatchDashboardView.swift */; };
+		000000000000000000000109 /* QuickCheckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000108 /* QuickCheckView.swift */; };
+		00000000000000000000010B /* WatchSelfCheckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010A /* WatchSelfCheckView.swift */; };
+		00000000000000000000010D /* WidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010C /* WidgetSnapshotStore.swift */; };
+		00000000000000000000010E /* WidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010C /* WidgetSnapshotStore.swift */; };
+		000000000000000000000110 /* ConnectivitySession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010F /* ConnectivitySession.swift */; };
+		000000000000000000000111 /* ConnectivitySession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010F /* ConnectivitySession.swift */; };
+		000000000000000000000112 /* HealthKitDataSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000040 /* HealthKitDataSource.swift */; };
+		000000000000000000000113 /* HealthSampleProcessing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000042 /* HealthSampleProcessing.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -97,6 +108,16 @@
 		00000000000000000000005C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		00000000000000000000005D /* AreyouokApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AreyouokApp.entitlements; sourceTree = "<group>"; };
 		00000000000000000000005E /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
+		000000000000000000000102 /* WatchAssessmentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAssessmentStore.swift; sourceTree = "<group>"; };
+		000000000000000000000104 /* QuickCheckSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickCheckSession.swift; sourceTree = "<group>"; };
+		000000000000000000000106 /* WatchDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDashboardView.swift; sourceTree = "<group>"; };
+		000000000000000000000108 /* QuickCheckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickCheckView.swift; sourceTree = "<group>"; };
+		00000000000000000000010A /* WatchSelfCheckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSelfCheckView.swift; sourceTree = "<group>"; };
+		00000000000000000000010C /* WidgetSnapshotStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotStore.swift; sourceTree = "<group>"; };
+		00000000000000000000010F /* ConnectivitySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectivitySession.swift; sourceTree = "<group>"; };
+		000000000000000000000114 /* AreyouokWatchApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AreyouokWatchApp.entitlements; sourceTree = "<group>"; };
+		000000000000000000000115 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		000000000000000000000116 /* AreyouokWatchWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AreyouokWatchWidgets.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -130,6 +151,7 @@
 		000000000000000000000005 /* AreyouokWatchWidgets */ = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000116 /* AreyouokWatchWidgets.entitlements */,
 				000000000000000000000003 /* VitalityWidget.swift */,
 				000000000000000000000004 /* Info.plist */,
 			);
@@ -139,6 +161,14 @@
 		000000000000000000000011 /* AreyouokWatchApp */ = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000115 /* Info.plist */,
+				000000000000000000000114 /* AreyouokWatchApp.entitlements */,
+				00000000000000000000010C /* WidgetSnapshotStore.swift */,
+				00000000000000000000010A /* WatchSelfCheckView.swift */,
+				000000000000000000000108 /* QuickCheckView.swift */,
+				000000000000000000000106 /* WatchDashboardView.swift */,
+				000000000000000000000104 /* QuickCheckSession.swift */,
+				000000000000000000000102 /* WatchAssessmentStore.swift */,
 				000000000000000000000010 /* AreyouokWatchApp.swift */,
 			);
 			path = AreyouokWatchApp;
@@ -171,6 +201,7 @@
 		000000000000000000000031 = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000101 /* SyncLayer */,
 				000000000000000000000021 /* AreyouokApp */,
 				000000000000000000000011 /* AreyouokWatchApp */,
 				000000000000000000000005 /* AreyouokWatchWidgets */,
@@ -218,6 +249,14 @@
 				00000000000000000000005E /* RootTabView.swift */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		000000000000000000000101 /* SyncLayer */ = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000010F /* ConnectivitySession.swift */,
+			);
+			path = SyncLayer;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -292,6 +331,8 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				TargetAttributes = {
+					00000000000000000000001F = { SystemCapabilities = { com.apple.HealthKit = { enabled = 1; }; com.apple.ApplicationGroups.iOS = { enabled = 1; }; com.apple.BackgroundModes = { enabled = 1; }; }; };
+					00000000000000000000000F = { SystemCapabilities = { com.apple.ApplicationGroups.iOS = { enabled = 1; }; }; };
 					00000000000000000000002F = {
 						SystemCapabilities = {
 							com.apple.BackgroundModes = {
@@ -332,6 +373,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				00000000000000000000010E /* WidgetSnapshotStore.swift in Sources */,
 				000000000000000000000008 /* VitalityWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -340,6 +382,15 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000113 /* HealthSampleProcessing.swift in Sources */,
+				000000000000000000000112 /* HealthKitDataSource.swift in Sources */,
+				000000000000000000000110 /* ConnectivitySession.swift in Sources */,
+				00000000000000000000010D /* WidgetSnapshotStore.swift in Sources */,
+				00000000000000000000010B /* WatchSelfCheckView.swift in Sources */,
+				000000000000000000000109 /* QuickCheckView.swift in Sources */,
+				000000000000000000000107 /* WatchDashboardView.swift in Sources */,
+				000000000000000000000105 /* QuickCheckSession.swift in Sources */,
+				000000000000000000000103 /* WatchAssessmentStore.swift in Sources */,
 				000000000000000000000014 /* AreyouokWatchApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -348,6 +399,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000111 /* ConnectivitySession.swift in Sources */,
 				000000000000000000000024 /* AreyouokApp.swift in Sources */,
 				000000000000000000000041 /* HealthKitDataSource.swift in Sources */,
 				000000000000000000000043 /* HealthSampleProcessing.swift in Sources */,
@@ -386,6 +438,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = AreyouokWatchWidgets/AreyouokWatchWidgets.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = H83PUCFYG3;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -411,6 +464,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = AreyouokWatchWidgets/AreyouokWatchWidgets.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = H83PUCFYG3;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -439,6 +493,8 @@
 				DEVELOPMENT_TEAM = H83PUCFYG3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Areyouok;
+				CODE_SIGN_ENTITLEMENTS = AreyouokWatchApp/AreyouokWatchApp.entitlements;
+				INFOPLIST_FILE = AreyouokWatchApp/Info.plist;
 				INFOPLIST_KEY_WKApplication = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = org.areyouok.app;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -463,6 +519,8 @@
 				DEVELOPMENT_TEAM = H83PUCFYG3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Areyouok;
+				CODE_SIGN_ENTITLEMENTS = AreyouokWatchApp/AreyouokWatchApp.entitlements;
+				INFOPLIST_FILE = AreyouokWatchApp/Info.plist;
 				INFOPLIST_KEY_WKApplication = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = org.areyouok.app;
 				LD_RUNPATH_SEARCH_PATHS = (

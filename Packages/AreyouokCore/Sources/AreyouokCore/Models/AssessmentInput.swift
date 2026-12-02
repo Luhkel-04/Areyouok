@@ -75,7 +75,7 @@ public struct SleepStages: Sendable {
     }
 }
 
-public struct QuickCheckSummary: Sendable {
+public struct QuickCheckSummary: Codable, Equatable, Sendable {
     public let sampledAt: Date
     public let meanBPM: Double
     public let peakBPM: Double
@@ -126,5 +126,19 @@ public struct AssessmentInput: Sendable {
         self.nap = nap
         self.context = context
         self.feeling = feeling
+    }
+}
+
+extension QuickCheckSummary {
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        guard let summary = try Self(at: fields.decode(Date.self, forKey: .sampledAt),
+                                     meanBPM: fields.decode(Double.self, forKey: .meanBPM),
+                                     peakBPM: fields.decode(Double.self, forKey: .peakBPM),
+                                     standardDeviationBPM: fields.decode(Double.self, forKey: .standardDeviationBPM),
+                                     changeBPM: fields.decode(Double.self, forKey: .changeBPM)) else {
+            throw SyncPayload.Invalid.data
+        }
+        self = summary
     }
 }

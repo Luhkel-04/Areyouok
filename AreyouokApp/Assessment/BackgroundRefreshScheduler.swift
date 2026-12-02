@@ -18,6 +18,7 @@ final class BackgroundRefreshScheduler: NSObject, UIApplicationDelegate {
                 self.run(refreshTask)
             }
         }
+        assessment.startWatchSync()
         assessment.startObservingIfNeeded()
         return true
     }

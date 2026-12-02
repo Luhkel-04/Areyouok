@@ -16,21 +16,23 @@ AreyouokApp/                 iOS 17+ SwiftUI 入口、HealthKit 能力和后台�
     ├── SelfCheckView.swift  即时自查表单
     ├── HistoryView.swift    趋势与自查记录
     └── SettingsView.swift   设置
-AreyouokWatchApp/            watchOS 10+ SwiftUI 入口
-AreyouokWatchWidgets/        WidgetKit 矩形表盘组件与扩展 Info.plist
+AreyouokWatchApp/            watchOS 10+ 主屏、体感自查、即时检测、本机评估与待发事件
+AreyouokWatchWidgets/        WidgetKit 圆形、角落和矩形表盘复杂功能
+SyncLayer/                  iPhone 与 Watch 共用的 WatchConnectivity 传输
 Packages/AreyouokCore/
 ├── Package.swift
 ├── Sources/AreyouokCore/
 │   ├── Models/              MetricSample、AssessmentInput、QuickCheckSummary、NapSummary、UserProfile、SleepSchedule
 │   ├── Baseline/            MetricAggregation、PopulationReference、PersonalBaselineEngine、PersonalBaseline
 │   ├── Scoring/             HeartbeatRMSSD、Freshness、LocalVitalityEngine、VitalitySnapshot
+│   ├── Sync/                配对同步载荷与事件排序
 │   ├── Safety/              SafetyGuardrail
 │   ├── Advice/              LocalAdvisor、AdvisorSummary、AdvisorService、DecisionAdvisor、TrendAdvisor、历史记录模型
 │   └── Color/               OKLCHColorInterpolator、SRGBColor
 └── Tests/AreyouokCoreTests/  固定输入、引擎与服务测试、XCTest 性能测量
 ```
 
-三个 Target 各自链接本地 `AreyouokCore`。iPhone App 的 `Watch/` 嵌入 Watch App，Watch App 的 `PlugIns/` 嵌入 WidgetKit 扩展。核心包只使用 Swift 与 Foundation。阶段二由 iPhone 接入 HealthKit、Keychain 和 DeepSeek。Watch 即时检测、WatchConnectivity 和表盘数据更新安排在阶段三。
+三个 Target 各自链接本地 `AreyouokCore`。iPhone App 的 `Watch/` 嵌入 Watch App，Watch App 的 `PlugIns/` 嵌入 WidgetKit 扩展。核心包只使用 Swift 与 Foundation。iPhone 接入 Keychain 和 DeepSeek。两端共用 HealthKit 查询与样本整理，Watch 在本机独立出分。
 
 ## 2. 一次评估的数据流
 
@@ -64,3 +66,11 @@ Packages/AreyouokCore/
 1. `HistoryView` 的趋势图和复盘共用 `TrendReviewWindow`。按本地日历取今天及之前 6 或 13 天内每天最新的有效分数，柱高和强调色均取该记录的分数。至少有 3 个有效日，且用户点击生成按钮时，`AssessmentStore` 才尝试请求。发送前还需有健康摘要授权和 API Key，使用实际记录，并通过当前体感护栏。
 2. `TrendSummary` 只发送周期长度、相对天数、活力分、记录中的评分拆解和评分版本，以及当天自查的场景类别、体感和白名单标签。`TrendPrompt` 将三维子分与旧版带符号的修正分开解读，并要求区分单日波动与跨天变化。`TrendService` 在发送前校验授权和有效日数，在返回后校验 `TrendInsight` 的四个非空文本字段。
 3. `AssessmentStore` 按周期跟踪请求和错误。更改 AI 设置、移除 Key、切换模拟数据或报告明显不适时取消在途复盘，迟到的回复会被丢弃。成功时写入 `AssessmentHistory.trendReviews`，只替换对应周期的 `CachedTrendReview`。它保存生成时间、当时最新日级记录的本机时间以及结构化复盘。重新生成失败时仍可查看上次结果。最新记录时间更新后，页面提示手动重新生成。旧文件缺少缓存字段时按空缓存读取。
+
+## 6. Apple Watch、双端同步与表盘
+
+1. Watch 和 iPhone 编译同一份 HealthKit 读取与样本归日代码。watchOS 27 起可读原生 RMSSD。双方沿用同一套逐跳补缺、SDNN 回退和个人基线规则。Watch 使用最近同步的档案，首次离线使用中性档案。Watch 原始样本留在内存中；本地评估使用已有新鲜度规则，锁屏时回前台补读。
+2. 日常 HealthKit 读取只申请读取权限。首次按「开始检测」时单独申请临时 Workout 会话所需的权限。会话只收集心率，使用单调时钟倒计时，以传感器采样时间去重和聚合。退出路径统一清理并丢弃 builder，系统恢复回调也走停止和丢弃。只有正常收尾且摘要合格时才更新评分并发送。
+3. iPhone 在配对会话激活时及状态变化后发布完整 application context，可达时同时发送即时消息。Watch 先持久化检测和自查事件，可达时发带回执的即时消息，失败或不可达时进入系统队列。iPhone 在受保护历史中保存收到的记录及其事件 ID，写入后回执；锁屏写入失败时，Watch 保留待发事件。自查按事件时间排序，同时间明显不适优先。已解除前，过期数据和未填体感均无法清除明显不适。
+4. iPhone 的真实历史和模拟状态各自维护。表端发来的真实明显不适会覆盖模拟画面中的日常建议。检测摘要只有在真实模式下参与方案 A+ 的日内评分。AI 短句最多显示 60 分钟，须与本地分档及当前自查匹配。iPhone 清空建议后会发布新状态，Watch 也会按本地时间独立判定过期。
+5. Watch App 将精简快照原子写入 App Group。评分、即时检测、自查和手机状态更新后请求重新生成组件时间线。WidgetKit 按系统预算刷新，已有快照会在快照更新满一小时、到本地午夜或参与评分的日内证据满四小时三者最早的时刻标记过期。明显不适优先并持续到更新后的明确体感。

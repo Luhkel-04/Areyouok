@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-- 当前阶段：阶段二功能已进入 `Unreleased`，可用模拟数据体验 iPhone 流程
+- 当前阶段：阶段三功能已进入 `Unreleased`，真机联调按验证清单执行
 - 目标平台：iOS 17+ / watchOS 10+
 
 ## 核心文档索引
@@ -25,7 +25,7 @@
 
 - [x] **阶段一**：工程骨架与 `AreyouokCore`（纯 Swift 核心逻辑 + 单元测试）
 - [x] **阶段二**：HealthKit 数据层 + DeepSeek 集成 + iPhone 端完整体验
-- [ ] **阶段三**：Apple Watch 端 + 30s/60s 即时检测 + 双端同步 + 表盘复杂功能
+- [x] **阶段三**：Apple Watch 端 + 30s/60s 即时检测 + 双端同步 + 表盘复杂功能
 - [ ] **阶段四**：真机联调、性能优化与量化数据沉淀
 
 ## 开发与运行
@@ -51,6 +51,12 @@ xcodebuild -project Areyouok.xcodeproj -scheme AreyouokWatchWidgets -destination
 3. 在 `AreyouokApp → Signing & Capabilities` 确认有 **HealthKit**，并查看 **Background Delivery** 与 **Background Modes → Background fetch**。项目已带对应 entitlement、读取用途说明和后台任务标识。若工程中缺少某项，到 `+ Capability` 添加并刷新签名，使描述文件包含对应能力。
 4. 连接并解锁 iPhone，按系统提示信任这台 Mac。若需要，在 iPhone 的「设置 → 隐私与安全性 → 开发者模式」开启 Developer Mode，重启后确认。在 Xcode 选 `AreyouokApp` Scheme、选择你的 iPhone，点击 Run。
 5. 在 App 主屏点「连接苹果健康」，按需授权睡眠、心率、静息心率、HRV、呼吸、血氧及睡眠手腕温度。也可在 App 的「设置 → HealthKit 诊断」重新请求，并在苹果「健康 → 个人头像 → App 和服务」查看读取权限。数据是否齐全取决于设备和实际采样。可下拉主屏刷新，或查看诊断中的上次读取时间。
+
+### 在真表上启用即时检测和表盘
+
+1. 在 `AreyouokWatchApp → Signing & Capabilities` 核对 **HealthKit**、**Background Modes → Workout processing** 和 **App Groups**。在 `AreyouokWatchWidgets` 中启用同一个 App Group，工程默认值为 `group.org.areyouok.app.watch`。如果该 ID 在你的团队不可用，到 Apple Developer 的 Identifiers 注册专属 App Group，并在两个 entitlement 和 `WidgetSnapshotStore.group` 中同步更新。刷新描述文件后核对三个目标都已签名。
+2. 保持 iPhone 和 Watch 配对。首次打开 Watch App 后点「连接苹果健康」授予所需读取权限。首次点「即时检测 → 开始检测」时，系统会另外询问临时 Workout 会话权限。拒绝时仍可以查看已有评分并提交体感。
+3. 长按 Watch 表盘并编辑复杂功能，在支持的槽位选择「身体活力」。使用支持圆形、角落或矩形槽位的表盘核对显示。测量及同步步骤见 [真机验证清单](./PROBE_REPORT.md#阶段三真机步骤)。
 
 ### 启用 DeepSeek
 
