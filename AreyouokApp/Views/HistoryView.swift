@@ -35,9 +35,18 @@ struct HistoryView: View {
                     .chartXScale(domain: window.domain)
                     .chartYScale(domain: 0...100)
                     .chartXAxis {
-                        AxisMarks(values: .stride(by: .day, count: days == 7 ? 2 : 4)) {
-                            AxisGridLine()
-                            AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
+                        if days == 7 {
+                            AxisMarks(values: weekTickDates(startingAt: window.domain.lowerBound)) {
+                                AxisGridLine()
+                                AxisValueLabel(format: .dateTime.month(.defaultDigits).day(),
+                                               centered: false, anchor: .top, orientation: .horizontal)
+                                    .font(.caption2.monospacedDigit())
+                            }
+                        } else {
+                            AxisMarks(values: .stride(by: .day, count: 4)) {
+                                AxisGridLine()
+                                AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
+                            }
                         }
                     }
                     .chartYAxis { AxisMarks(values: [0, 25, 50, 75, 100]) }
@@ -103,6 +112,15 @@ struct HistoryView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func weekTickDates(startingAt start: Date) -> [Date] {
+        let calendar = Calendar.current
+        return (0..<7).compactMap { offset in
+            guard let date = calendar.date(byAdding: .day, value: offset, to: start),
+                  let day = calendar.dateInterval(of: .day, for: date) else { return nil }
+            return day.start.addingTimeInterval(day.duration / 2)
         }
     }
 

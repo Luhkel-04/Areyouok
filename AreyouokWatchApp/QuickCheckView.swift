@@ -66,6 +66,7 @@ struct QuickCheckView: View {
     private var monitoring: some View {
         GeometryReader { geometry in
             let diameter = max(0, min(geometry.size.width * 0.74, geometry.size.height - 62))
+            let bpm = session.bpm.map { Int($0.rounded()) }
             VStack(spacing: 5) {
                 TimelineView(.animation(minimumInterval: 1 / 15, paused: reduceMotion)) { tick in
                     let elapsed = reduceMotion ? Double(seconds - session.remaining) : tick.date.timeIntervalSince(breathingStart)
@@ -81,16 +82,23 @@ struct QuickCheckView: View {
                         }
                         Circle().fill(.white.opacity(0.47))
                             .scaleEffect(reduceMotion ? 0.75 : 0.75 - 0.12 * cos(angle))
-                        VStack(spacing: 1) {
-                            Text(session.bpm.map { "\(Int($0.rounded()))" } ?? "—")
-                                .font(.system(size: diameter * 0.30, weight: .bold, design: .monospaced))
-                            Text("BPM · \(session.remaining) 秒").font(.caption2.monospacedDigit())
-                        }
+                        Text(bpm.map { "\($0)" } ?? "—")
+                            .font(.system(size: diameter * 0.49, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .frame(width: diameter * 0.86)
+                            .accessibilityLabel(bpm.map { "心率 \($0) BPM" } ?? "等待心率")
                     }
                     .accessibilityElement(children: .combine)
                 }
                 .frame(width: diameter, height: diameter)
-                Text(breathingPrompt).font(.caption2.bold())
+                Text("\(breathingPrompt) · BPM · \(session.remaining, format: .number.precision(.integerLength(2))) 秒")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityLabel("\(breathingPrompt)，剩余 \(session.remaining) 秒")
                 Button("取消检测") { session.cancel() }.buttonStyle(WatchPrimaryButtonStyle())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

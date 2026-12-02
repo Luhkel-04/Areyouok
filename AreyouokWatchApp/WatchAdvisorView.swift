@@ -9,42 +9,57 @@ struct WatchAdvisorView: View {
 
     var body: some View {
         ViewThatFits(in: .vertical) {
-            content(compact: false)
+            content(compact: false, showsTitle: true)
+            content(compact: true, showsTitle: true)
             content(compact: true)
+            ScrollView { content(compact: true) }
         }
         .padding(.horizontal, 10)
     }
 
-    private func content(compact: Bool) -> some View {
-        VStack(spacing: compact ? 4 : 6) {
-            Text("建议与自查").font(.headline)
-            if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
-                WatchSafetyAlertCard(advice: alert)
-            } else {
-                Button(action: openAdvice) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        let local = LocalAdvisor.advice(for: store.snapshot)
-                        HStack(spacing: 4) {
-                            Text(store.phoneAdvice?.headline ?? local.headline).font(.footnote.bold()).lineLimit(compact ? 1 : 2)
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
+    private func content(compact: Bool, showsTitle: Bool = false) -> some View {
+        VStack(spacing: 9) {
+            VStack(spacing: compact ? 2 : 6) {
+                if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
+                    WatchSafetyAlertCard(advice: alert)
+                } else {
+                    if showsTitle { Text("建议与自查").font(compact ? .footnote.weight(.semibold) : .headline) }
+                    Button(action: openAdvice) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            let local = LocalAdvisor.advice(for: store.snapshot)
+                            HStack(spacing: 4) {
+                                Text(store.phoneAdvice?.headline ?? local.headline)
+                                    .font(.footnote.bold())
+                                    .lineLimit(compact ? 1 : 2)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
+                            }
+                            if !compact {
+                                Text(store.phoneAdvice?.summary ?? local.summary).font(.caption2).lineLimit(2)
+                            }
                         }
-                        if !compact {
-                            Text(store.phoneAdvice?.summary ?? local.summary).font(.caption2).lineLimit(2)
+                        .watchCard()
+                    }.buttonStyle(.plain)
+                    let sample = store.snapshot.evidence.filter { $0.influence > 0 }.compactMap(\.sampledAt).max()
+                    if compact, let sample, store.snapshot.suggestsBreathingCheck {
+                        Text("采样 \(sample, style: .time) · 呼吸补采 HRV")
+                            .font(.caption2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .accessibilityHint("可用「正念 → 呼吸」补采")
+                    } else {
+                        if let sample { Text("采样 \(sample, style: .time)").font(.caption2) }
+                        if store.snapshot.suggestsBreathingCheck {
+                            Text("HRV 可用「正念 → 呼吸」补采").font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
                         }
                     }
-                    .watchCard()
-                }.buttonStyle(.plain)
-                if let sample = store.snapshot.evidence.filter({ $0.influence > 0 }).compactMap(\.sampledAt).max() {
-                    Text("采样 \(sample, style: .time)").font(.caption2)
-                }
-                if store.snapshot.suggestsBreathingCheck {
-                    Text("HRV 可用「正念 → 呼吸」补采").font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
                 }
             }
-            Button("我现在怎么样？", action: openCheck).buttonStyle(WatchPrimaryButtonStyle())
-            if store.snapshot.feeling != .unwell {
-                Button("即时检测 · 30／60 秒", action: openDetection).buttonStyle(WatchPrimaryButtonStyle())
+            VStack(spacing: 12) {
+                Button("我现在怎么样？", action: openCheck).buttonStyle(WatchPrimaryButtonStyle())
+                if store.snapshot.feeling != .unwell {
+                    Button("即时检测 · 30／60 秒", action: openDetection).buttonStyle(WatchPrimaryButtonStyle())
+                }
             }
         }
     }
