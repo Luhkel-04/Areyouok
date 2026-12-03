@@ -64,6 +64,10 @@ public struct VitalitySnapshot: Sendable {
     public let context: ActivityContext
     public let quickCheck: QuickCheckSummary?
 
+    var contributingEvidence: [MetricEvidence] {
+        evidence.filter { $0.influence > 0 && effectiveWeights[$0.dimension, default: 0] > 0 }
+    }
+
     public func presentationValue(for dimension: Dimension) -> Double? {
         subscores[dimension]
     }

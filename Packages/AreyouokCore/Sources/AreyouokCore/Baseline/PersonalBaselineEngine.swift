@@ -1,6 +1,6 @@
 import Foundation
 
-fileprivate struct BaselineSeries: Hashable, Sendable {
+fileprivate struct BaselineSeries: Hashable, Codable, Sendable {
     let metric: Metric
     let night: Bool
     var usesPreviousDay: Bool { !night && (metric == .heartRate || metric.isHRV || metric == .restingHeartRate) }
@@ -11,8 +11,8 @@ fileprivate struct BaselineSeries: Hashable, Sendable {
     }
 }
 
-public struct PersonalBaseline: Sendable {
-    public struct Entry: Sendable {
+public struct PersonalBaseline: Codable, Equatable, Sendable {
+    public struct Entry: Codable, Equatable, Sendable {
         fileprivate static let buildingDays = 14
         public let center: Double?  // Physical units for display.
         public let personalCenter: Double?
@@ -28,6 +28,38 @@ public struct PersonalBaseline: Sendable {
     fileprivate let entries: [BaselineSeries: Entry]
     fileprivate let today: Date
     fileprivate let previousEntries: [BaselineSeries: Entry]
+
+    fileprivate init(entries: [BaselineSeries: Entry], today: Date, previousEntries: [BaselineSeries: Entry]) {
+        self.entries = entries
+        self.today = today
+        self.previousEntries = previousEntries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let entries = try fields.decode([BaselineSeries: Entry].self, forKey: .entries)
+        let previous = try fields.decode([BaselineSeries: Entry].self, forKey: .previousEntries)
+        let today = try fields.decode(Date.self, forKey: .today)
+        let series = Set(Metric.allCases.flatMap { metric in
+            [BaselineSeries(metric, .daytime), BaselineSeries(metric, .night)]
+        })
+        func valid(_ entries: [BaselineSeries: Entry]) -> Bool {
+            entries.allSatisfy { key, entry in
+                entry.scale.isFinite && entry.scale > 0 && (0...30).contains(entry.days)
+                    && (entry.center.map(key.metric.accepts) ?? true)
+                    && (entry.personalCenter.map(key.metric.accepts) ?? true)
+            }
+        }
+        guard today.timeIntervalSinceReferenceDate.isFinite, Set(entries.keys) == series,
+              Set(previous.keys) == series.filter(\.usesPreviousDay), valid(entries), valid(previous) else {
+            throw DecodingError.dataCorruptedError(forKey: .entries, in: fields, debugDescription: "Invalid baseline")
+        }
+        self.init(entries: entries, today: today, previousEntries: previous)
+    }
+
+    public func isCurrent(at now: Date, calendar: Calendar) -> Bool {
+        today == calendar.startOfDay(for: now)
+    }
 
     public func entry(for metric: Metric, period: SamplePeriod = .daytime, referenceDay: Date? = nil) -> Entry {
         let key = BaselineSeries(metric, period)

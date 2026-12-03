@@ -14,7 +14,7 @@ final class SyncPayloadTests: XCTestCase {
         let summary = try XCTUnwrap(QuickCheckSummary(at: now, meanBPM: 70, peakBPM: 75, standardDeviationBPM: 2, changeBPM: -3))
         let state = PhoneState(profile: profile, check: check, advice: nil)
         XCTAssertEqual(profile, state.preferences.profile)
-        for body in [SyncPayload.Body.quickCheck(summary), .phone(state), .receipt(stamp.eventID),
+        for body in [SyncPayload.Body.quickCheck(summary), .phone(state), .receipt(stamp.eventID), .requestSync,
                      .selfCheck(context: check.context, feeling: check.feeling)] {
             let packet = SyncPayload(body, stamp: stamp)
             XCTAssertEqual(try roundTrip(packet), packet)
@@ -78,6 +78,8 @@ final class SyncPayloadTests: XCTestCase {
         XCTAssertNil(state.advice?.summary)
         XCTAssertNil(state.advice?.actionAdvice)
         XCTAssertNil(state.history)
+        XCTAssertNil(state.assessment)
+        XCTAssertNil(state.baseline)
     }
 
     func testExtendedPhoneStateRoundTripsOnlyAllowedFields() throws {
@@ -121,15 +123,19 @@ final class SyncPayloadTests: XCTestCase {
                               feeling: .normal, score: 75, tags: ["咖啡因", "高强度工作", "夜间觉醒"])
         }
         let daily = try XCTUnwrap(SyncedDailyScore(date: now, score: 75))
-        let state = PhoneState(profile: .default, check: check, advice: title,
-                               history: .init(daily: [daily], checks: Array(records.reversed()), review: review))
-        let packet = SyncPayload(.phone(state), stamp: .init(timestamp: now))
+        let baseline = Fixture.baseline(Fixture.history(14))
+        let assessment = SyncedAssessment(Fixture.assess(), checkID: check.stamp.eventID)
+        let phoneCheck = SyncedSelfCheck(stamp: check.stamp, context: assessment.context, feeling: assessment.feeling)
+        let state = PhoneState(profile: .default, check: phoneCheck, advice: title,
+                               history: .init(daily: [daily], checks: Array(records.reversed()), review: review),
+                               assessment: assessment, baseline: baseline)
+        let packet = SyncPayload(.phone(state), stamp: .init(timestamp: assessment.assessedAt))
         let untrimmed = try JSONEncoder().encode(packet)
         XCTAssertGreaterThan(untrimmed.count, SyncPayload.maxWireBytes)
         XCTAssertThrowsError(try SyncPayload.decodeWire(untrimmed, at: now))
         let bytes = try packet.wireData()
         XCTAssertLessThanOrEqual(bytes.count, SyncPayload.maxWireBytes)
-        guard case .phone(let trimmed) = try SyncPayload.decodeWire(bytes, at: now).body else {
+        guard case .phone(let trimmed) = try SyncPayload.decodeWire(bytes, at: assessment.assessedAt).body else {
             return XCTFail("Expected phone state")
         }
         XCTAssertNil(trimmed.history?.review)
@@ -138,9 +144,163 @@ final class SyncPayloadTests: XCTestCase {
         XCTAssertGreaterThan(kept.count, 0)
         XCTAssertEqual(kept.map(\.id), Array(records.prefix(kept.count).reversed()).map(\.id))
         XCTAssertEqual(trimmed.advice, title)
+        XCTAssertEqual(trimmed.assessment, assessment)
+        XCTAssertEqual(trimmed.baseline, baseline)
         let padded = bytes + Data(repeating: 32, count: SyncPayload.maxWireBytes - bytes.count)
-        XCTAssertNoThrow(try SyncPayload.decodeWire(padded, at: now))
-        XCTAssertThrowsError(try SyncPayload.decodeWire(padded + Data([32]), at: now))
+        XCTAssertNoThrow(try SyncPayload.decodeWire(padded, at: assessment.assessedAt))
+        XCTAssertThrowsError(try SyncPayload.decodeWire(padded + Data([32]), at: assessment.assessedAt))
+    }
+
+    func testAuthorityRoundTripsExactThreeDimensionsAndWidget() throws {
+        let fixture = TwoLayerReplayFixture.self
+        let source = fixture.assess(.init(night: .gates, afternoon: .load), index: 0,
+                                    history: fixture.reference, hoursAfterWake: 10)
+        let check = SyncedSelfCheck(stamp: .init(timestamp: source.assessedAt), context: source.context, feeling: source.feeling)
+        let assessment = SyncedAssessment(source, checkID: check.stamp.eventID)
+        let baseline = PersonalBaselineEngine().build(history: fixture.reference, at: source.assessedAt, calendar: fixture.calendar)
+        let payload = SyncPayload(.phone(.init(profile: .default, check: check, advice: nil,
+                                               assessment: assessment, baseline: baseline)),
+                                  stamp: .init(timestamp: source.assessedAt))
+        guard case .phone(let state) = try SyncPayload.decodeWire(payload.wireData(), at: source.assessedAt).body else {
+            return XCTFail("Expected phone state")
+        }
+        let restored = try XCTUnwrap(state.assessment)
+        XCTAssertEqual(restored, assessment)
+        XCTAssertEqual(state.baseline, baseline)
+        XCTAssertTrue(baseline.isCurrent(at: source.assessedAt, calendar: fixture.calendar))
+        XCTAssertFalse(baseline.isCurrent(at: source.assessedAt.addingTimeInterval(86_400), calendar: fixture.calendar))
+        XCTAssertEqual(restored.snapshot.score, source.score)
+        XCTAssertEqual(restored.snapshot.subscores, source.subscores)
+        XCTAssertEqual(restored.snapshot.effectiveWeights, source.effectiveWeights)
+        XCTAssertTrue(restored.snapshot.nightGate.isActive)
+        XCTAssertEqual(restored.snapshot.nightGate.activeMetrics, source.nightGate.activeMetrics)
+        XCTAssertEqual(restored.snapshot.feeling, source.feeling)
+        XCTAssertEqual(restored.snapshot.context, source.context)
+        XCTAssertEqual(restored.snapshot.isLowConfidence, source.isLowConfidence)
+        XCTAssertEqual(WidgetVitalitySnapshot(restored, calendar: fixture.calendar),
+                       WidgetVitalitySnapshot(source, calendar: fixture.calendar))
+        let deadline = source.assessedAt.addingTimeInterval(SyncedAssessment.offlineGrace)
+        let offlineWidget = WidgetVitalitySnapshot(restored, calendar: fixture.calendar, validUntil: deadline)
+        XCTAssertEqual(offlineWidget.expiresAt, deadline)
+        XCTAssertEqual(offlineWidget.display(at: deadline), .stale)
+    }
+
+    func testAuthorityValidatesAssessmentAndEvidenceTimeAgainstReceiver() throws {
+        let source = Fixture.assess([Fixture.sample(.heartRate, 75)], feeling: .unreported, context: .other)
+        let assessment = SyncedAssessment(source)
+        let state = PhoneState(profile: .default, check: nil, advice: nil, assessment: assessment)
+        let packet = SyncPayload(.phone(state), stamp: .init(timestamp: source.assessedAt))
+        let bytes = try packet.wireData()
+        XCTAssertNoThrow(try SyncPayload.decodeWire(bytes, at: source.assessedAt.addingTimeInterval(-60)))
+        XCTAssertThrowsError(try SyncPayload.decodeWire(bytes, at: source.assessedAt.addingTimeInterval(-60.125)))
+        XCTAssertThrowsError(try roundTrip(.init(.phone(state), stamp: .init(timestamp: source.assessedAt.addingTimeInterval(-61)))))
+
+        var fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(assessment)) as? [String: Any])
+        for field in ["quickCheckSampledAt", "latestDaytimeSampleAt", "latestSampleAt"] {
+            // Valid against the sender's envelope and assessment, beyond the receiver's tolerance.
+            fields[field] = source.assessedAt.timeIntervalSinceReferenceDate + 15
+            let decoded = try JSONDecoder().decode(SyncedAssessment.self, from: JSONSerialization.data(withJSONObject: fields))
+            let payload = SyncPayload(.phone(.init(profile: .default, check: nil, advice: nil, assessment: decoded)),
+                                      stamp: .init(timestamp: source.assessedAt))
+            XCTAssertThrowsError(try SyncPayload.decodeWire(payload.wireData(), at: source.assessedAt.addingTimeInterval(-50)), field)
+            fields.removeValue(forKey: field)
+        }
+    }
+
+    func testWatchUsesSameDayPhoneScoreWithFifteenMinuteOfflineGrace() throws {
+        let source = Fixture.assess([Fixture.sample(.heartRate, 75)], feeling: .unreported, context: .other)
+        let authority = SyncedAssessment(source)
+        func canUse(_ now: Date, reachable: Bool) -> Bool {
+            authority.canUse(at: now, calendar: Fixture.calendar, isReachable: reachable, phoneCheck: nil,
+                             localCheck: nil, localQuickCheckSampledAt: nil, localQuickCheckID: nil)
+        }
+        XCTAssertTrue(canUse(source.assessedAt.addingTimeInterval(3_600), reachable: true))
+        XCTAssertTrue(canUse(source.assessedAt.addingTimeInterval(900), reachable: false))
+        XCTAssertFalse(canUse(source.assessedAt.addingTimeInterval(900.125), reachable: false))
+        let tomorrow = try XCTUnwrap(Fixture.calendar.dateInterval(of: .day, for: source.assessedAt)).end
+        XCTAssertFalse(canUse(tomorrow, reachable: true))
+        XCTAssertTrue(canUse(source.assessedAt.addingTimeInterval(-60), reachable: true))
+        XCTAssertFalse(canUse(source.assessedAt.addingTimeInterval(-60.125), reachable: true))
+    }
+
+    func testPendingLocalChecksOverrideAuthorityUntilSnapshotAcknowledgesThem() throws {
+        let source = Fixture.assess()
+        let check = SyncedSelfCheck(stamp: .init(timestamp: source.assessedAt), context: source.context, feeling: source.feeling)
+        let authority = SyncedAssessment(source, checkID: check.stamp.eventID)
+        let newer = SyncedSelfCheck(stamp: .init(timestamp: source.assessedAt.addingTimeInterval(55)),
+                                   context: .rest, feeling: .tired)
+        let unwell = SyncedSelfCheck(stamp: .init(timestamp: source.assessedAt), context: .rest, feeling: .unwell)
+        let older = SyncedSelfCheck(stamp: .init(timestamp: source.assessedAt.addingTimeInterval(-1)),
+                                   context: .work, feeling: .great)
+        func canUse(_ local: SyncedSelfCheck, phone: SyncedSelfCheck = check) -> Bool {
+            authority.canUse(at: source.assessedAt, calendar: Fixture.calendar, isReachable: true,
+                             phoneCheck: phone, localCheck: local, localQuickCheckSampledAt: nil, localQuickCheckID: nil)
+        }
+        XCTAssertTrue(canUse(check))
+        XCTAssertTrue(canUse(older))
+        XCTAssertFalse(canUse(newer))
+        XCTAssertFalse(canUse(unwell))
+        XCTAssertFalse(canUse(newer, phone: newer))
+
+        let alerted = SyncedAssessment(Fixture.assess(feeling: .unwell, context: unwell.context), checkID: unwell.stamp.eventID)
+        XCTAssertTrue(alerted.canUse(at: source.assessedAt, calendar: Fixture.calendar, isReachable: true,
+                                     phoneCheck: unwell, localCheck: unwell, localQuickCheckSampledAt: nil, localQuickCheckID: nil))
+        XCTAssertEqual(SafetyGuardrail.alert(for: alerted.snapshot.feeling)?.cautionLevel, .safetyAlert)
+    }
+
+    func testPhoneStatePreservesOriginalCheckOrderingWithClippedLegacyTimestamp() throws {
+        let source = Fixture.assess()
+        let check = SyncedSelfCheck(stamp: .init(timestamp: source.assessedAt), context: source.context, feeling: source.feeling)
+        let originalTime = source.assessedAt.addingTimeInterval(50)
+        let state = PhoneState(profile: .default, check: check, advice: nil,
+                               assessment: SyncedAssessment(source, checkID: check.stamp.eventID),
+                               checkOrderingTime: originalTime)
+        let payload = SyncPayload(.phone(state), stamp: .init(timestamp: source.assessedAt))
+        guard case .phone(let decoded) = try SyncPayload.decodeWire(payload.wireData(), at: source.assessedAt).body else {
+            return XCTFail("Expected phone state")
+        }
+        XCTAssertEqual(decoded.check?.stamp.timestamp, source.assessedAt)
+        XCTAssertEqual(decoded.orderedCheck?.stamp.timestamp, originalTime)
+        XCTAssertEqual(decoded.orderedCheck?.stamp.eventID, check.stamp.eventID)
+        let local = SyncedSelfCheck(stamp: .init(timestamp: source.assessedAt.addingTimeInterval(30)),
+                                    context: .rest, feeling: .tired)
+        XCTAssertTrue(local.supersedes(decoded.check))
+        XCTAssertFalse(local.supersedes(decoded.orderedCheck))
+        XCTAssertThrowsError(try SyncPayload.decodeWire(payload.wireData(), at: source.assessedAt.addingTimeInterval(-11)))
+    }
+
+    func testRepeatedPhoneCheckCannotClearNewWatchAlertWhenPhoneClockIsAhead() {
+        let previouslySeen = SyncedSelfCheck(stamp: .init(timestamp: now.addingTimeInterval(40)),
+                                             context: .rest, feeling: .normal)
+        let alert = SyncedSelfCheck(stamp: .init(timestamp: now), context: .fitness, feeling: .unwell)
+        let repeated = PhoneState(profile: .default, check: previouslySeen, advice: nil)
+        XCTAssertTrue(previouslySeen.supersedes(alert))
+        XCTAssertEqual(repeated.currentWatchCheck(alert, previousPhoneCheck: previouslySeen), alert)
+        let followUp = SyncedSelfCheck(stamp: .init(timestamp: now.addingTimeInterval(50)),
+                                      context: .rest, feeling: .normal)
+        let newState = PhoneState(profile: .default, check: followUp, advice: nil)
+        XCTAssertEqual(newState.currentWatchCheck(alert, previousPhoneCheck: previouslySeen), followUp)
+    }
+
+    func testWatchUsesLocalDetectionUntilThePhoneAccountsForIt() throws {
+        let detection = try XCTUnwrap(QuickCheckSummary(at: Fixture.now.addingTimeInterval(-30), meanBPM: 70,
+                                                       peakBPM: 78, standardDeviationBPM: 2, changeBPM: -4))
+        let detectionID = UUID()
+        let used = Fixture.assess(feeling: .unreported, check: detection, context: .other)
+        let replaced = Fixture.assess([Fixture.sample(.heartRate, 80)], feeling: .unreported, check: detection, context: .other)
+        let authority = SyncedAssessment(used, quickCheckID: detectionID)
+        let confirmed = SyncedAssessment(replaced, quickCheckID: detectionID)
+        XCTAssertEqual(authority.quickCheckSampledAt, detection.sampledAt)
+        XCTAssertNil(confirmed.quickCheckSampledAt)
+        func canUse(_ synced: SyncedAssessment, sampledAt: Date, id: UUID) -> Bool {
+            synced.canUse(at: Fixture.now, calendar: Fixture.calendar, isReachable: true,
+                          phoneCheck: nil, localCheck: nil, localQuickCheckSampledAt: sampledAt, localQuickCheckID: id)
+        }
+        XCTAssertTrue(canUse(authority, sampledAt: detection.sampledAt, id: detectionID))
+        XCTAssertTrue(canUse(confirmed, sampledAt: detection.sampledAt, id: detectionID))
+        XCTAssertFalse(canUse(SyncedAssessment(replaced), sampledAt: detection.sampledAt, id: detectionID))
+        XCTAssertTrue(canUse(authority, sampledAt: detection.sampledAt.addingTimeInterval(-1), id: UUID()))
+        XCTAssertFalse(canUse(authority, sampledAt: detection.sampledAt.addingTimeInterval(1), id: UUID()))
     }
 
     func testWatchClockToleranceClampsOnlyTheScoringCopy() throws {

@@ -9,7 +9,9 @@ struct WatchDashboardView: View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 175
             let showsHealthButton = !store.requestedAccess || store.status != nil
-            let reservedHeight: CGFloat = (store.snapshot.level == nil ? 42 : 55) + (showsHealthButton ? 17 : 0)
+            let gateActive = store.snapshot.nightGate.isActive
+            let reservedHeight: CGFloat = (store.snapshot.level == nil ? 42 : 55)
+                + (showsHealthButton ? 17 : 0) + (gateActive ? 17 : 0)
             let diameter = max(0, min(geometry.size.width * 0.63, geometry.size.height * 0.63,
                                       geometry.size.height - reservedHeight))
             VStack(spacing: compact ? 4 : 6) {
@@ -22,6 +24,13 @@ struct WatchDashboardView: View {
                         Text(level.statusWord).font(.footnote.weight(.semibold))
                     }
                     dimensions(compact: compact)
+                    if gateActive {
+                        Text("夜间门控已启用")
+                            .font(.caption2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .accessibilityHint("日内读数不会抬高夜间与睡眠的合成分")
+                    }
                     if showsHealthButton {
                         Button("连接苹果健康") { Task { await store.requestAccess() } }
                             .buttonStyle(.plain)
@@ -70,20 +79,20 @@ struct WatchDashboardView: View {
     private func dimension(_ label: String, _ key: AreyouokCore.Dimension, compact: Bool) -> some View {
         let value = store.snapshot.subscores[key].map { Int($0.rounded()) }
         let weight = store.snapshot.effectiveWeights[key, default: 0]
-        let score = Text(value.map { "\($0)" } ?? "—").font(.caption.weight(.semibold)).monospacedDigit()
-        let percent = Text(weight, format: .percent.precision(.fractionLength(0))).font(.system(size: 10))
+        let percent = weight.formatted(.percent.precision(.fractionLength(0...1)))
         return VStack(spacing: 0) {
             Text(label).font(.system(size: 11))
-            if compact {
-                HStack(spacing: 2) {
-                    score
-                    if value != nil { percent }
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            if compact, let value {
+                Text("\(value) \(percent)")
+                    .font(.system(size: 10, weight: .semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
             } else {
-                score
-                if value != nil { percent }
+                Text(value.map { "\($0)" } ?? "—").font(.caption.weight(.semibold)).monospacedDigit()
+                if value != nil {
+                    Text(percent).font(.system(size: 10)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                }
             }
         }
         .frame(maxWidth: .infinity)

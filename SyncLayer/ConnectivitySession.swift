@@ -11,6 +11,10 @@ final class ConnectivitySession: NSObject, WCSessionDelegate {
     var receive: (SyncPayload) -> Bool = { _ in false }
     var ready: () -> Void = {}
 
+    var isReachable: Bool {
+        session?.activationState == .activated && session?.isReachable == true
+    }
+
     func activate() {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
@@ -40,6 +44,11 @@ final class ConnectivitySession: NSObject, WCSessionDelegate {
     func readApplicationContext() {
         guard let session, session.activationState == .activated else { return }
         accept(session.receivedApplicationContext["payload"] as? Data, acknowledge: false)
+    }
+
+    func requestSync() {
+        guard let session, isReachable, let message = packet(SyncPayload(.requestSync)) else { return }
+        session.sendMessage(message, replyHandler: nil, errorHandler: { _ in })
     }
 
     func deliver(_ payload: SyncPayload) {

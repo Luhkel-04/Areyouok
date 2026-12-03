@@ -56,6 +56,8 @@ final class AssessmentStore {
     private(set) var isSelfChecking = false
     @ObservationIgnored private let connectivity = ConnectivitySession()
     @ObservationIgnored private var publishedState: PhoneState?
+    @ObservationIgnored private var syncedAssessment: SyncedAssessment?
+    @ObservationIgnored private var isHandlingSyncRequest = false
     @ObservationIgnored private var syncedHeadline: SyncedHeadline?
     @ObservationIgnored private var mockCheck: SyncedSelfCheck?
     private var cloudAdvice: VitalityAdvice?
@@ -112,15 +114,16 @@ final class AssessmentStore {
     private func publishPhoneState(force: Bool = false) {
         guard historyLoaded, !historyNeedsSave else { return }
         let now = Date(), calendar = Calendar.current
-        let check = history.currentCheck.map { current in
-            // Older Watch builds require the check time not to exceed the phone envelope.
-            if let record = history.checks.first(where: { $0.id == current.stamp.eventID }),
-               record.date != current.stamp.timestamp {
-                return SyncedSelfCheck(stamp: .init(eventID: record.id, timestamp: record.date),
-                                       context: current.context, feeling: current.feeling)
-            }
-            return current
+        let currentCheck = history.currentCheck
+        let check = currentCheck.map { current in
+            let recordedAt = history.checks.first(where: { $0.id == current.stamp.eventID })?.date ?? now
+            let stamp = SyncStamp(eventID: current.stamp.eventID, timestamp: min(current.stamp.timestamp, recordedAt, now))
+            return SyncedSelfCheck(stamp: stamp, context: current.context, feeling: current.feeling)
         }
+        let checkOrderingTime = currentCheck.flatMap { $0.stamp.timestamp == check?.stamp.timestamp ? nil : $0.stamp.timestamp }
+        let assessment = mockProfile == nil ? syncedAssessment : nil
+        // A history save can publish before the new check has been scored.
+        if mockProfile == nil, assessment?.matches(check) != true { return }
         let advice = mockProfile == nil && settings.allowsSending ? syncedHeadline : nil
         let recent = TrendReviewWindow(days: 7, records: history.daily, at: now, calendar: calendar)
         let daily = recent.records.compactMap { SyncedDailyScore(date: $0.date, score: $0.score) }
@@ -128,7 +131,9 @@ final class AssessmentStore {
         let review = mockProfile == nil && settings.allowsSending && check?.feeling != .unwell
             ? history.trendReviews?[7].map { SyncedTrendReview($0.insight) } : nil
         let state = PhoneState(profile: userProfile, check: check, advice: advice,
-                               history: SyncedHistory(daily: daily, checks: checks, review: review))
+                               history: SyncedHistory(daily: daily, checks: checks, review: review),
+                               assessment: assessment, baseline: assessment == nil ? nil : baseline,
+                               checkOrderingTime: checkOrderingTime)
         guard force || state != publishedState else { return }
         if connectivity.publish(SyncPayload(.phone(state))) { publishedState = state }
     }
@@ -136,6 +141,22 @@ final class AssessmentStore {
     private func receiveWatchEvent(_ payload: SyncPayload) -> Bool {
         let now = Date()
         guard SyncPayload.accepts(payload.stamp.timestamp, relativeTo: now) else { return false }
+        if case .requestSync = payload.body {
+            guard mockProfile == nil, UIApplication.shared.isProtectedDataAvailable else { return false }
+            if !isHandlingSyncRequest {
+                isHandlingSyncRequest = true
+                Task { [weak self] in
+                    guard let self else { return }
+                    defer { isHandlingSyncRequest = false }
+                    connectivity.readApplicationContext()
+                    let read = await refreshLocal()
+                    guard mockProfile == nil, UIApplication.shared.isProtectedDataAvailable else { return }
+                    if !read { updateAssessment() }
+                    publishPhoneState(force: true)
+                }
+            }
+            return true
+        }
         loadHistoryIfNeeded()
         if case .watch(let state) = payload.body {
             // A context carries two independent events. Process both even if one is already saved.
@@ -362,7 +383,7 @@ final class AssessmentStore {
         profilePreferences = preferences
         userProfile = preferences.profile(using: healthProfile)
         history.syncedPreferences = SyncedPreferences(userProfile)
-        saveHistory(at: Date())
+        saveHistory(at: Date(), publish: false)
         let now = mockProfile == nil ? Date() : snapshot.assessedAt
         let calendar = Calendar.current
         if scheduleChanged && mockProfile == nil {
@@ -669,7 +690,7 @@ final class AssessmentStore {
             } catch {
                 guard healthTaskID == id, !Task.isCancelled else { return false }
                 healthStatus = (error as? HealthReadError) == .protectedData ? .protectedData : .failed
-                updateAssessment(at: now, calendar: calendar)
+                updateAssessment(at: Date(), calendar: calendar)
                 return false
             }
         }
@@ -713,10 +734,13 @@ final class AssessmentStore {
                             mainSleep: sleep?.interval),
             baseline: baseline, profile: userProfile, at: now, calendar: calendar
         )
-        if let advisedSnapshot, !canApplyAdvice(from: advisedSnapshot, to: updated) { cancelAdvice() }
-        if let decisionSnapshot, !canApplyDecision(from: decisionSnapshot, to: updated) { clearDecision() }
         self.sleep = sleep
         snapshot = updated
+        syncedAssessment = mockProfile == nil
+            ? SyncedAssessment(updated, checkID: check?.stamp.eventID, quickCheckID: history.quickCheckStamp?.eventID)
+            : nil
+        if let advisedSnapshot, !canApplyAdvice(from: advisedSnapshot, to: updated) { cancelAdvice() }
+        if let decisionSnapshot, !canApplyDecision(from: decisionSnapshot, to: updated) { clearDecision() }
         publishPhoneState()
     }
 

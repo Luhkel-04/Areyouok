@@ -40,8 +40,8 @@ struct WatchAdvisorView: View {
                         }
                         .watchCard()
                     }.buttonStyle(.plain)
-                    let sample = store.snapshot.evidence.filter { $0.influence > 0 }.compactMap(\.sampledAt).max()
-                    if compact, let sample, store.snapshot.suggestsBreathingCheck {
+                    let sample = store.latestSampleAt
+                    if compact, let sample, store.suggestsBreathingCheck {
                         Text("采样 \(sample, style: .time) · 呼吸补采 HRV")
                             .font(.caption2)
                             .lineLimit(1)
@@ -49,7 +49,7 @@ struct WatchAdvisorView: View {
                             .accessibilityHint("可用「正念 → 呼吸」补采")
                     } else {
                         if let sample { Text("采样 \(sample, style: .time)").font(.caption2) }
-                        if store.snapshot.suggestsBreathingCheck {
+                        if store.suggestsBreathingCheck {
                             Text("HRV 可用「正念 → 呼吸」补采").font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
                         }
                     }

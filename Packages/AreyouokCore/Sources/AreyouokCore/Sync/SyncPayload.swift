@@ -71,17 +71,120 @@ public struct SyncedHeadline: Codable, Equatable, Sendable {
     }
 }
 
+public struct SyncedAssessment: Codable, Equatable, Sendable {
+    public static let offlineGrace: TimeInterval = 15 * 60
+
+    public let assessedAt: Date
+    public let score: Int?
+    public let subscores: [Dimension: Double]
+    public let effectiveWeights: [Dimension: Double]
+    public let nightGateActiveMetrics: [Metric]
+    public let isLowConfidence: Bool
+    public let feeling: Feeling
+    public let context: ActivityContext
+    public let checkID: UUID?
+    public let quickCheckSampledAt: Date?
+    public let latestDaytimeSampleAt: Date?
+    public let latestSampleAt: Date?
+    public let latestHRVSampleAt: Date?
+    let oldestDaytimeSampleAt: Date?
+    // The phone may have processed the detection and used a newer passive reading.
+    public let quickCheckID: UUID?
+
+    public init(_ snapshot: VitalitySnapshot, checkID: UUID? = nil, quickCheckID: UUID? = nil) {
+        assessedAt = snapshot.assessedAt
+        score = snapshot.score
+        subscores = snapshot.subscores
+        effectiveWeights = snapshot.effectiveWeights
+        nightGateActiveMetrics = snapshot.nightGate.activeMetrics
+        isLowConfidence = snapshot.isLowConfidence
+        feeling = snapshot.feeling
+        context = snapshot.context
+        self.checkID = checkID
+        quickCheckSampledAt = snapshot.quickCheck?.sampledAt
+        let active = snapshot.contributingEvidence
+        let daytimeTimes = active.filter { $0.dimension == .daytime }.compactMap(\.sampledAt)
+        latestDaytimeSampleAt = daytimeTimes.max()
+        oldestDaytimeSampleAt = daytimeTimes.min()
+        latestSampleAt = active.compactMap(\.sampledAt).max()
+        latestHRVSampleAt = snapshot.evidence.filter { $0.metric.isHRV }.compactMap(\.sampledAt).max()
+        self.quickCheckID = quickCheckID
+    }
+
+    /// The watch has the phone's result, without its per-metric scoring evidence.
+    public var snapshot: VitalitySnapshot {
+        VitalitySnapshot(assessedAt: assessedAt,
+                         nightGate: .init(activeMetrics: nightGateActiveMetrics, loss: 0, concurrentLoss: 0),
+                         napPoints: 0, isLowConfidence: isLowConfidence, score: score, subscores: subscores,
+                         effectiveWeights: effectiveWeights, evidence: [], keyDrivers: [],
+                         feeling: feeling, context: context, quickCheck: nil)
+    }
+
+    public func matches(_ check: SyncedSelfCheck?) -> Bool {
+        checkID == check?.stamp.eventID && feeling == (check?.feeling ?? .unreported)
+            && context == (check?.context ?? .other)
+    }
+
+    func isValid(at now: Date) -> Bool {
+        let samples = [quickCheckSampledAt, latestDaytimeSampleAt, oldestDaytimeSampleAt, latestSampleAt, latestHRVSampleAt]
+            .compactMap { $0 }
+        return SyncPayload.accepts(assessedAt, relativeTo: now)
+            && samples.allSatisfy {
+                SyncPayload.accepts($0, relativeTo: assessedAt) && SyncPayload.accepts($0, relativeTo: now)
+            }
+            && (score.map { (0...100).contains($0) } ?? true)
+            && subscores.values.allSatisfy { (0...100).contains($0) }
+            && effectiveWeights.values.allSatisfy { (0...1).contains($0) }
+            && nightGateActiveMetrics.count == Set(nightGateActiveMetrics).count
+    }
+
+    public func canUse(at now: Date, calendar: Calendar, isReachable: Bool,
+                       phoneCheck: SyncedSelfCheck?, localCheck: SyncedSelfCheck?,
+                       localQuickCheckSampledAt: Date?, localQuickCheckID: UUID?) -> Bool {
+        guard isValid(at: now), matches(phoneCheck), calendar.isDate(assessedAt, inSameDayAs: now),
+              isReachable || now.timeIntervalSince(assessedAt) <= Self.offlineGrace else { return false }
+        if let localCheck, !matches(localCheck),
+           localCheck.feeling == .unwell || localCheck.supersedes(phoneCheck) { return false }
+        let detectionConfirmed = quickCheckID != nil && quickCheckID == localQuickCheckID
+        if let localQuickCheckSampledAt, !detectionConfirmed {
+            return quickCheckSampledAt.map { localQuickCheckSampledAt <= $0 } ?? false
+        }
+        return true
+    }
+}
+
 public struct PhoneState: Codable, Equatable, Sendable {
     public let preferences: SyncedPreferences
     public let check: SyncedSelfCheck?
     public fileprivate(set) var advice: SyncedHeadline?
     public fileprivate(set) var history: SyncedHistory?
+    public let assessment: SyncedAssessment?
+    public fileprivate(set) var baseline: PersonalBaseline?
+    public let checkOrderingTime: Date?
 
-    public init(profile: UserProfile, check: SyncedSelfCheck?, advice: SyncedHeadline?, history: SyncedHistory? = nil) {
+    public init(profile: UserProfile, check: SyncedSelfCheck?, advice: SyncedHeadline?, history: SyncedHistory? = nil,
+                assessment: SyncedAssessment? = nil, baseline: PersonalBaseline? = nil,
+                checkOrderingTime: Date? = nil) {
         preferences = SyncedPreferences(profile)
         self.check = check
         self.advice = advice
         self.history = history
+        self.assessment = assessment
+        self.baseline = baseline
+        self.checkOrderingTime = checkOrderingTime
+    }
+
+    public var orderedCheck: SyncedSelfCheck? {
+        guard let check, let checkOrderingTime else { return check }
+        return .init(stamp: .init(eventID: check.stamp.eventID, timestamp: checkOrderingTime),
+                     context: check.context, feeling: check.feeling)
+    }
+
+    public func currentWatchCheck(_ current: SyncedSelfCheck?, previousPhoneCheck: SyncedSelfCheck?) -> SyncedSelfCheck? {
+        // A fresh score can repeat a phone check that the user already saw before reporting unwell.
+        guard let incoming = orderedCheck, incoming.stamp.eventID != previousPhoneCheck?.stamp.eventID,
+              incoming.supersedes(current) else { return current }
+        return incoming
     }
 }
 
@@ -128,6 +231,7 @@ public struct SyncPayload: Codable, Equatable, Sendable {
         case selfCheck(context: ActivityContext, feeling: Feeling)
         case quickCheck(QuickCheckSummary)
         case receipt(UUID)
+        case requestSync
     }
     public enum Invalid: Error { case version, data, size }
 
@@ -153,10 +257,12 @@ public struct SyncPayload: Codable, Equatable, Sendable {
         guard initial.count > Self.maxWireBytes else { return initial }
         guard case .phone(var state) = body else { throw Invalid.size }
         while true {
-            if state.history?.trimForWire() == true || state.advice?.removeDetails() == true {
-                let data = try encoder.encode(SyncPayload(.phone(state), stamp: stamp))
-                if data.count <= Self.maxWireBytes { return data }
-            } else { throw Invalid.size }
+            if state.history?.trimForWire() != true, state.advice?.removeDetails() != true {
+                guard state.baseline != nil else { throw Invalid.size }
+                state.baseline = nil
+            }
+            let data = try encoder.encode(SyncPayload(.phone(state), stamp: stamp))
+            if data.count <= Self.maxWireBytes { return data }
         }
     }
 
@@ -164,6 +270,10 @@ public struct SyncPayload: Codable, Equatable, Sendable {
         guard data.count <= maxWireBytes else { throw Invalid.size }
         let payload = try JSONDecoder().decode(Self.self, from: data)
         guard accepts(payload.stamp.timestamp, relativeTo: now) else { throw Invalid.data }
+        if case .phone(let state) = payload.body {
+            guard state.assessment?.isValid(at: now) != false,
+                  state.checkOrderingTime.map({ accepts($0, relativeTo: now) }) != false else { throw Invalid.data }
+        }
         return payload
     }
 
@@ -177,9 +287,16 @@ public struct SyncPayload: Codable, Equatable, Sendable {
         case .phone(let state):
             guard state.preferences.profile.isOlderAdult == state.preferences.isOlderAdult,
                   state.check.map({ Self.accepts($0.stamp.timestamp, relativeTo: stamp.timestamp) }) ?? true else { throw Invalid.data }
+            if let time = state.checkOrderingTime {
+                guard let check = state.check, time >= check.stamp.timestamp,
+                      Self.accepts(time, relativeTo: stamp.timestamp) else { throw Invalid.data }
+            }
             if let advice = state.advice {
                 guard advice.matches(level: advice.level, check: state.check, at: advice.generatedAt, calendar: .current),
                       Self.accepts(advice.generatedAt, relativeTo: stamp.timestamp), advice.fitsFieldLimits else { throw Invalid.data }
+            }
+            if let assessment = state.assessment {
+                guard assessment.isValid(at: stamp.timestamp), assessment.matches(state.check) else { throw Invalid.data }
             }
         case .watch(let state):
             if let check = state.selfCheck {
@@ -193,7 +310,7 @@ public struct SyncPayload: Codable, Equatable, Sendable {
             guard Self.accepts(summary.sampledAt, relativeTo: stamp.timestamp) else { throw Invalid.data }
         case .selfCheck(_, let feeling):
             guard feeling != .unreported else { throw Invalid.data }
-        case .receipt: break
+        case .receipt, .requestSync: break
         }
         self.init(body, stamp: stamp)
     }

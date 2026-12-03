@@ -16,6 +16,9 @@ final class WatchAssessmentStore {
         var watchState: WatchState?
         var phoneHistory: SyncedHistory?
         var localHistory: SyncedHistory?
+        var phoneAssessment: SyncedAssessment?
+        var phoneBaseline: PersonalBaseline?
+        var phoneCheck: SyncedSelfCheck?
     }
 
     private var saved = Saved()
@@ -32,8 +35,11 @@ final class WatchAssessmentStore {
     @ObservationIgnored private var widgetSnapshot: WidgetVitalitySnapshot?
     @ObservationIgnored private var lastQueryAt: Date?
     @ObservationIgnored private var publishedWatchState: WatchState?
+    @ObservationIgnored private var phoneGraceDeadline: Date?
+    @ObservationIgnored private var phoneGraceTask: Task<Void, Never>?
     private let file = URL.applicationSupportDirectory.appendingPathComponent("watch-assessment.json")
     private(set) var snapshot: VitalitySnapshot
+    private var displayedPhoneAssessment: SyncedAssessment?
     private(set) var status: String?
     private(set) var storageIssue: String?
     private(set) var requestingAccess = false
@@ -48,16 +54,31 @@ final class WatchAssessmentStore {
         assess()
         connection.receive = { [weak self] in self?.receive($0) ?? false }
         connection.ready = { [weak self] in
-            self?.publishedWatchState = nil
-            self?.retryDelivery()
+            guard let self else { return }
+            publishedWatchState = nil
+            retryDelivery()
+            assess()
+            connection.requestSync()
         }
         connection.activate()
     }
 
     var phoneAdvice: SyncedHeadline? {
-        guard let advice = saved.headline,
+        guard let advice = saved.headline, advice.feeling == snapshot.feeling,
               advice.matches(level: snapshot.level, check: saved.check, at: Date(), calendar: .current) else { return nil }
         return advice
+    }
+
+    var latestSampleAt: Date? {
+        if let phone = displayedPhoneAssessment { return phone.latestSampleAt ?? phone.latestDaytimeSampleAt }
+        return snapshot.evidence.filter { $0.influence > 0 }.compactMap(\.sampledAt).max()
+    }
+
+    var suggestsBreathingCheck: Bool {
+        if let phone = displayedPhoneAssessment {
+            return phone.latestHRVSampleAt.map { phone.assessedAt.timeIntervalSince($0) > 7200 } ?? true
+        }
+        return snapshot.suggestsBreathingCheck
     }
 
     var recentHistory: SyncedHistory {
@@ -135,6 +156,7 @@ final class WatchAssessmentStore {
         load()
         connection.readApplicationContext()
         retryDelivery()
+        connection.requestSync()
         assess()
         guard requestedAccess else { return }
         if let readTask { await readTask.value; return }
@@ -167,6 +189,7 @@ final class WatchAssessmentStore {
         } else {
             assess()
             retryDelivery()
+            connection.requestSync()
         }
     }
 
@@ -178,12 +201,31 @@ final class WatchAssessmentStore {
             baseline = PersonalBaselineEngine().build(history: data.samples, profile: profile, at: now, calendar: calendar)
             baselineDay = day
         }
-        let sleep = data.latestSleep(at: now)
-        snapshot = LocalVitalityEngine.assess(.init(samples: data.samples, sleepStages: sleep?.stages,
-                                                    quickCheck: saved.quickCheck, context: saved.check?.context ?? .other,
-                                                    feeling: saved.check?.feeling ?? .unreported, mainSleep: sleep?.interval),
-                                              baseline: baseline, profile: profile, at: now, calendar: calendar)
-        if loaded, let score = snapshot.score {
+        let isReachable = connection.isReachable
+        let phone = saved.phoneAssessment.flatMap { assessment in
+            assessment.canUse(at: now, calendar: calendar, isReachable: isReachable,
+                              phoneCheck: saved.phoneCheck, localCheck: saved.check,
+                              localQuickCheckSampledAt: saved.quickCheck?.sampledAt,
+                              localQuickCheckID: saved.watchState?.quickCheck?.stamp.eventID) ? assessment : nil
+        }
+        let changedSource = (displayedPhoneAssessment == nil) != (phone == nil)
+        displayedPhoneAssessment = phone
+        let offlineDeadline = isReachable ? nil : phone?.assessedAt.addingTimeInterval(SyncedAssessment.offlineGrace)
+        scheduleOfflineFallback(at: offlineDeadline, now: now)
+        if let phone {
+            snapshot = phone.snapshot
+        } else {
+            let sleep = data.latestSleep(at: now)
+            let fallbackBaseline = saved.phoneBaseline.flatMap { $0.isCurrent(at: now, calendar: calendar) ? $0 : nil }
+            let localSnapshot = LocalVitalityEngine.assess(
+                .init(samples: data.samples, sleepStages: sleep?.stages, quickCheck: saved.quickCheck,
+                      context: saved.check?.context ?? .other, feeling: saved.check?.feeling ?? .unreported,
+                      mainSleep: sleep?.interval),
+                baseline: fallbackBaseline ?? baseline, profile: profile, at: now, calendar: calendar
+            )
+            snapshot = localSnapshot
+        }
+        if loaded, phone == nil, let score = snapshot.score {
             var local = saved.localHistory ?? SyncedHistory()
             let today = calendar.startOfDay(for: now)
             if local.daily.last?.date != today || local.daily.last?.score != score,
@@ -197,10 +239,14 @@ final class WatchAssessmentStore {
         }
         // During cold launch keep the last measured complication until the first read returns.
         guard loaded else { return }
-        if requestedAccess, !readHealthOnce, snapshot.score == nil, snapshot.feeling != .unwell,
+        if !updateWidget, saved.phoneAssessment == nil, requestedAccess, !readHealthOnce,
+           snapshot.score == nil, snapshot.feeling != .unwell,
            let previous = WidgetSnapshotStore.read(), !previous.safetyAlert { return }
-        let next = WidgetVitalitySnapshot(snapshot, calendar: calendar)
-        if !updateWidget, let previous = widgetSnapshot, previous.score == next.score, previous.safetyAlert == next.safetyAlert,
+        let next = phone.map { WidgetVitalitySnapshot($0, calendar: calendar, validUntil: offlineDeadline) }
+            ?? WidgetVitalitySnapshot(snapshot, calendar: calendar)
+        if widgetSnapshot == next { return }
+        if phone == nil, !changedSource, !updateWidget, let previous = widgetSnapshot, previous.score == next.score,
+           previous.safetyAlert == next.safetyAlert, previous.expiresAt > now,
            previous.shortAdvice == next.shortAdvice, previous.sampledAt == next.sampledAt,
            now.timeIntervalSince(previous.updatedAt) < 900 { return }
         do {
@@ -208,6 +254,20 @@ final class WatchAssessmentStore {
             widgetSnapshot = next
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshotStore.kind)
         } catch { storageIssue = "表盘共享数据暂不可用，请检查 App Group 配置。" }
+    }
+
+    private func scheduleOfflineFallback(at deadline: Date?, now: Date) {
+        guard deadline != phoneGraceDeadline else { return }
+        phoneGraceTask?.cancel()
+        phoneGraceTask = nil
+        phoneGraceDeadline = deadline
+        guard let deadline else { return }
+        phoneGraceTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0.01, deadline.timeIntervalSince(now) + 0.01))) }
+            catch { return }
+            self?.phoneGraceDeadline = nil
+            self?.assess()
+        }
     }
 
     @discardableResult func submit(context: ActivityContext, feeling: Feeling) -> Bool {
@@ -256,7 +316,10 @@ final class WatchAssessmentStore {
             let old = saved.preferences
             saved.phoneStamp = payload.stamp
             saved.preferences = state.preferences
-            if let check = state.check, check.supersedes(saved.check) { saved.check = check }
+            saved.check = state.currentWatchCheck(saved.check, previousPhoneCheck: saved.phoneCheck)
+            saved.phoneCheck = state.orderedCheck
+            saved.phoneAssessment = state.assessment
+            saved.phoneBaseline = state.baseline
             saved.headline = state.advice
             saved.phoneHistory = state.history
             if old != state.preferences { baselineDay = nil }

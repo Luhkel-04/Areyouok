@@ -10,17 +10,29 @@ public struct WidgetVitalitySnapshot: Codable, Equatable, Sendable {
     public let expiresAt: Date
 
     public init(_ snapshot: VitalitySnapshot, calendar: Calendar = .current) {
+        let active = snapshot.contributingEvidence
+        let oldestDaytime = active.filter { $0.dimension == .daytime }.compactMap(\.sampledAt).min()
+        self.init(snapshot, sampledAt: active.compactMap(\.sampledAt).max(),
+                  daytimeSampleAt: oldestDaytime, calendar: calendar)
+    }
+
+    public init(_ assessment: SyncedAssessment, calendar: Calendar = .current, validUntil: Date? = nil) {
+        self.init(assessment.snapshot, sampledAt: assessment.latestSampleAt ?? assessment.latestDaytimeSampleAt,
+                  daytimeSampleAt: assessment.oldestDaytimeSampleAt ?? assessment.latestDaytimeSampleAt, calendar: calendar,
+                  validUntil: validUntil)
+    }
+
+    private init(_ snapshot: VitalitySnapshot, sampledAt: Date?, daytimeSampleAt: Date?, calendar: Calendar,
+                 validUntil: Date? = nil) {
         score = snapshot.score
         level = snapshot.level
         safetyAlert = SafetyGuardrail.alert(for: snapshot.feeling) != nil
         shortAdvice = LocalAdvisor.advice(for: snapshot).headline
-        let active = snapshot.evidence.filter { $0.influence > 0 && snapshot.effectiveWeights[$0.dimension, default: 0] > 0 }
-        sampledAt = active.compactMap(\.sampledAt).max()
+        self.sampledAt = sampledAt
         updatedAt = snapshot.assessedAt
         let midnight = calendar.dateInterval(of: .day, for: updatedAt)?.end ?? updatedAt.addingTimeInterval(86400)
-        let daytimeExpiry = active.filter { $0.dimension == .daytime }.compactMap(\.sampledAt)
-            .map { $0.addingTimeInterval(4 * 3600) }.min()
-        expiresAt = min(updatedAt.addingTimeInterval(3600), midnight, daytimeExpiry ?? midnight)
+        let daytimeExpiry = daytimeSampleAt?.addingTimeInterval(4 * 3600)
+        expiresAt = min(updatedAt.addingTimeInterval(3600), midnight, daytimeExpiry ?? midnight, validUntil ?? midnight)
     }
 
     public enum Display: Equatable { case alert, missing, stale, current }
