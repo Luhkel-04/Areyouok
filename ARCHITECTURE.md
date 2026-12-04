@@ -11,7 +11,7 @@ AreyouokApp/                 iOS 17+ SwiftUI 入口、HealthKit 能力和后台�
 ├── AIAnalysisLayer/         DeepSeek 直连、Keychain、发送授权、后端代理预留
 ├── Assessment/              评估状态、档案偏好、本机历史、后台刷新调度
 └── Views/                   RootTabView 与悬浮 Dock
-    ├── DashboardView.swift  今日评分与依据、共享动态背景及安全提示
+    ├── DashboardView.swift  今日评分、训练负荷与依据、共享动态背景及安全提示
     ├── AdvisorView.swift    建议与自查、手动提问
     ├── SelfCheckView.swift  即时自查表单
     ├── HistoryView.swift    趋势与自查记录
@@ -27,9 +27,9 @@ SyncLayer/                  iPhone 与 Watch 共用的 WatchConnectivity 传输
 Packages/AreyouokCore/
 ├── Package.swift
 ├── Sources/AreyouokCore/
-│   ├── Models/              MetricSample、AssessmentInput、QuickCheckSummary、NapSummary、UserProfile、SleepSchedule
+│   ├── Models/              MetricSample、AssessmentInput、QuickCheckSummary、NapSummary、WorkoutRecord、ActivityBucket、WorkoutLoadSnapshot、UserProfile、SleepSchedule
 │   ├── Baseline/            MetricAggregation、PopulationReference、PersonalBaselineEngine、PersonalBaseline
-│   ├── Scoring/             HeartbeatRMSSD、Freshness、LocalVitalityEngine、VitalitySnapshot
+│   ├── Scoring/             HeartbeatRMSSD、Freshness、LocalVitalityEngine、WorkoutLoadEngine、VitalitySnapshot
 │   ├── Sync/                配对同步载荷、事件排序与脱敏历史
 │   ├── Safety/              SafetyGuardrail
 │   ├── Advice/              LocalAdvisor、AdvisorSummary、AdvisorService、DecisionAdvisor、TrendAdvisor、历史记录模型
@@ -49,6 +49,8 @@ Packages/AreyouokCore/
 6. `LocalAdvisor` 立即生成本地解读。`AdvisorService` 先检查 `SafetyGuardrail`、可用分数、Provider 和发送同意，再把 `AdvisorSummary` 交给 `VitalityAdvisorProvider`。评分白名单包括三维子分、生效权重、门控与低置信度，时间按相对分钟发送。未填写体感时仅接受一个可用维度名，由本机渲染事实说明。服务错误或无效响应回退到本地解读。
 7. 明显不适时显示固定 `safetyAlert`，无需等待网络。解析用的 `resolve(_:for:)` 同样先检查体感。背景调用 `OKLCHColorInterpolator.color(for:)` 经过五锚点 OKLCH 插值取色，iOS 18 起使用 `MeshGradient`，iOS 17 使用多层渐变。文字取对比度较高的黑或白。圆环进度与趋势柱调用 `accentColor(for:)`，共用背景色的色相和插值曲线，降低明度并略提高彩度后转为 sRGB。
 
+`WorkoutLoadEngine` 接收纯 Swift 的 `WorkoutRecord`、`ActivityBucket` 和近期基础代谢参考。先用训练区间的并集扣除活动切片的重叠部分，再用基础代谢将动态能量换算为等效净 METs。达标的未记录运动与已有训练共用 28 天个人参考，并分别衰减过去 24 小时内的残余负荷。`LocalVitalityEngine` 将超出参考的负荷与日内传感器扣分软合并，随后计算小憩加分和夜间门控。快照保存来源与实际减少的日内分，首页显示今日累计等级，展开日内状态可看扣分。总分沿用三维加权。参数见 ADR-032 与 ADR-033。
+
 ## 3. iPhone 状态与刷新
 
 1. `HealthKitDataSource` 请求只读权限，可用出生日期当场计算年龄段和是否满 65 岁，并读取生理性别。睡眠先合并区间，选择分期覆盖最长的来源，再选每个醒来日的主要睡眠。一般夜间读数按实际睡着区间分类，明确的觉醒间隙排除。缺该夜睡眠资料时按常规入睡至起床时间估算，未配置时使用本地 00:00–06:00。睡眠腕温保留其系统指标语义。HRV 使用主要睡眠的起止时间并扣除明确觉醒段，分期间未标注的间隙也可覆盖读数。iOS 27 起读取原生 RMSSD，已有用户可在设置中补请求读取权限。原生已覆盖的五分钟窗口优先，未覆盖的窗口可从 `HKHeartbeatSeriesQueryDescriptor` 返回的逐跳记录补充。Core 的 `HeartbeatRMSSD` 仅使用连续有效的相邻 RR 差分，以五分钟为单位合并平方和。全夜无可用 RMSSD 时采用夜间 SDNN。
@@ -65,6 +67,8 @@ Packages/AreyouokCore/
 3. Core 的 `DailyAssessment` 和 `SelfCheckRecord` 可选保存各维度子分及 `scoringModel`。每日记录同时保存夜间门控，自查可保存随口记原文、标签及 `other` 场景的活动名称。旧 JSON 保留原分、晨间底盘和日内修正，自查刷新和标签回写使用同一个记录 ID。
 4. `AdvisorService` 在健康摘要获准且通过明显不适护栏后，按用户输入授权向 `AdvisorSummary` 交付本次自查的活动名称和随口记。活动名称去除首尾空白并限制为 20 字。随口记从前 100 字识别白名单短语。Prompt 将两项数据分别定界。分数与体感有反差时，可随健康摘要发送近 7 个本地日的最多 14 条摘要，内容限于相对天数、场景类别、体感、分数与白名单标签。未填体感时保持可用维度选择流程。
 5. 建议页「问一问」接受用户手动输入的一句安排。当提问不可用时，可从卡片切换到设置页。`DecisionService` 检查护栏、可用分数和双授权，发送当前摘要与独立定界的问题，接收 `DecisionAdvice`。决策摘要只使用当前健康快照与场景类别。iPhone 通过独立任务和请求 ID 管理单轮回复，使用当前评分依据复核异步结果。提问与回复仅保存在本次界面状态中。
+
+授权后的健康摘要可携带残余负荷等级、与个人参考的比值、距最近运动的分钟数、今日显式训练次数及基线是否建立中。最近活动依据来自活动圆环时传来源枚举，来自已有训练时传粗粒度类别。动态能量、基础代谢、身高、体重、绝对时间、运动名称、路线和设备信息留在本机。运动负荷参与本地建议，明显不适仍直接触发安全提示。
 
 ## 5. 手动跨天复盘
 
@@ -83,3 +87,5 @@ Packages/AreyouokCore/
 7. Watch App 将当前展示结果的精简快照原子写入 App Group，并请求刷新表盘时间线。WidgetKit 按系统预算刷新。快照在更新满一小时、本地午夜、参与评分的最早日内证据满四小时或断连宽限结束时标记过期，以最早到达者为准。明显不适持续到更新后的明确体感。
 8. Watch 通过原生竖向 `TabView` 展示今日、建议和趋势。详情、检测、自查通过独立导航弹窗打开，避免与主页面的表冠翻页抢焦点。收到或提交明显不适后取消检测并返回今日护栏。暖色背景通过 tab 与导航容器覆盖屏幕，watchOS 11 起使用网格渐变，watchOS 10 使用线性与径向渐变。
 9. `PhoneState` 可携带精简 AI 建议、最近 7 天分数、最多 14 条脱敏自查和缓存复盘。AI 建议仅在同一自查、同一分档、同一本地日且距生成小于 60 分钟时使用。Watch 趋势按本地日合并有手机记录的日期和本机离线记录，自查按 UUID 合并并优先显示本机当时的评分。评分和个人基线仅在配对设备间同步。载荷上限与裁剪规则见 ADR-030 和 ADR-031。
+
+双端 HealthKit 数据源均可读训练及关联强度。活动圆环按半小时批量读取动态能量与锻炼分钟，复用已读的日间心率，基础能量取过去 14 个完整本地日内有效日总量的中位数。iPhone 观察活动更新，Watch 在既有训练观察与定期刷新中合并读取。单项读取失败记录诊断并回退为空值。两端用系统授权请求状态显示补充读取入口。iPhone 在内存中使用从苹果健康得到的年龄估算最大心率，手动选年龄段或 Watch 离线缺少精确年龄时使用 185 bpm。Watch 优先展示手机的三维拆解，配对可选快照只携带负荷汇总与证据时间。

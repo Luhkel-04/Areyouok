@@ -28,6 +28,8 @@ final class WatchAssessmentStore {
     @ObservationIgnored private var baselineDay: Date?
     @ObservationIgnored private var baseline: PersonalBaseline
     @ObservationIgnored private var readTask: Task<Void, Never>?
+    @ObservationIgnored private var isRegisteringWorkoutDelivery = false
+    @ObservationIgnored private var hasWorkoutDelivery = false
     @ObservationIgnored private var readID = UUID()
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var dirty = false
@@ -43,7 +45,10 @@ final class WatchAssessmentStore {
     private(set) var status: String?
     private(set) var storageIssue: String?
     private(set) var requestingAccess = false
-    private(set) var requestedAccess = UserDefaults.standard.bool(forKey: "watchHealthAccess")
+    private var requestedAccess = UserDefaults.standard.bool(forKey: "watchHealthAccess")
+    private var requestedWorkoutAccess = UserDefaults.standard.bool(forKey: "watchWorkoutAccess")
+    private(set) var needsAdditionalHealthAccess = false
+    var needsHealthAccess: Bool { !requestedAccess || !requestedWorkoutAccess || needsAdditionalHealthAccess }
 
     init() {
         let now = Date()
@@ -61,6 +66,7 @@ final class WatchAssessmentStore {
             connection.requestSync()
         }
         connection.activate()
+        startWorkoutObservation()
     }
 
     var phoneAdvice: SyncedHeadline? {
@@ -71,7 +77,8 @@ final class WatchAssessmentStore {
 
     var latestSampleAt: Date? {
         if let phone = displayedPhoneAssessment { return phone.latestSampleAt ?? phone.latestDaytimeSampleAt }
-        return snapshot.evidence.filter { $0.influence > 0 }.compactMap(\.sampledAt).max()
+        let samples = snapshot.evidence.filter { $0.influence > 0 }.compactMap(\.sampledAt)
+        return (samples + [snapshot.workoutEvidenceAt].compactMap { $0 }).max()
     }
 
     var suggestsBreathingCheck: Bool {
@@ -147,9 +154,30 @@ final class WatchAssessmentStore {
         do {
             try await health.requestAccess()
             requestedAccess = true
+            requestedWorkoutAccess = true
             UserDefaults.standard.set(true, forKey: "watchHealthAccess")
+            UserDefaults.standard.set(true, forKey: "watchWorkoutAccess")
+            startWorkoutObservation()
+            needsAdditionalHealthAccess = await health.needsAdditionalAuthorization()
+            if let readTask { await readTask.value }
             await refresh()
         } catch { status = "未能连接苹果健康，请重试。" }
+    }
+
+    private func startWorkoutObservation() {
+        guard requestedWorkoutAccess, health.isAvailable else { return }
+        health.installObservers { [weak self] in
+            guard let self else { return }
+            if let readTask { await readTask.value }
+            await readHealth()
+        }
+        guard !hasWorkoutDelivery, !isRegisteringWorkoutDelivery else { return }
+        isRegisteringWorkoutDelivery = true
+        Task { [weak self] in
+            guard let self else { return }
+            hasWorkoutDelivery = await health.enableBackgroundDelivery()
+            isRegisteringWorkoutDelivery = false
+        }
     }
 
     func refresh() async {
@@ -158,6 +186,13 @@ final class WatchAssessmentStore {
         retryDelivery()
         connection.requestSync()
         assess()
+        if requestedAccess, !requestingAccess {
+            needsAdditionalHealthAccess = await health.needsAdditionalAuthorization()
+        }
+        await readHealth()
+    }
+
+    private func readHealth() async {
         guard requestedAccess else { return }
         if let readTask { await readTask.value; return }
         lastQueryAt = Date()
@@ -171,7 +206,8 @@ final class WatchAssessmentStore {
                 data = result
                 readHealthOnce = true
                 baselineDay = nil
-                status = result.samples.isEmpty ? "还没有可读样本，可检查健康读取权限。" : nil
+                let hasData = !result.samples.isEmpty || !result.workouts.isEmpty || !result.activityBuckets.isEmpty
+                status = hasData ? nil : "还没有可读样本，可检查健康读取权限。"
             } catch {
                 guard !Task.isCancelled, readID == id else { return }
                 status = (error as? HealthReadError) == .protectedData ? "手表已锁定，解锁后补读。" : "健康数据暂时不可读。"
@@ -220,7 +256,8 @@ final class WatchAssessmentStore {
             let localSnapshot = LocalVitalityEngine.assess(
                 .init(samples: data.samples, sleepStages: sleep?.stages, quickCheck: saved.quickCheck,
                       context: saved.check?.context ?? .other, feeling: saved.check?.feeling ?? .unreported,
-                      mainSleep: sleep?.interval),
+                      mainSleep: sleep?.interval, workouts: data.workouts,
+                      activityBuckets: data.activityBuckets, dailyBasalEnergyKcal: data.dailyBasalEnergyKcal),
                 baseline: fallbackBaseline ?? baseline, profile: profile, at: now, calendar: calendar
             )
             snapshot = localSnapshot

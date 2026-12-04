@@ -8,7 +8,7 @@ struct WatchDashboardView: View {
     var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 175
-            let showsHealthButton = !store.requestedAccess || store.status != nil
+            let showsHealthButton = store.needsHealthAccess || store.status != nil
             let gateActive = store.snapshot.nightGate.isActive
             let reservedHeight: CGFloat = (store.snapshot.level == nil ? 42 : 55)
                 + (showsHealthButton ? 17 : 0) + (gateActive ? 17 : 0)
@@ -32,7 +32,9 @@ struct WatchDashboardView: View {
                             .accessibilityHint("日内读数不会抬高夜间与睡眠的合成分")
                     }
                     if showsHealthButton {
-                        Button("连接苹果健康") { Task { await store.requestAccess() } }
+                        Button(store.needsAdditionalHealthAccess ? "补充健康读取权限" : "连接苹果健康") {
+                            Task { await store.requestAccess() }
+                        }
                             .buttonStyle(.plain)
                             .font(.caption2.weight(.semibold))
                             .disabled(store.requestingAccess)

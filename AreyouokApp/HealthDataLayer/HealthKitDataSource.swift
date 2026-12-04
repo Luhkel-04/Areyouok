@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import OSLog
 import AreyouokCore
 
 @MainActor
@@ -32,20 +33,57 @@ final class HealthKitDataSource {
     ]
     private let sleepType = HKCategoryType(.sleepAnalysis)
     private let heartbeatType = HKSeriesType.heartbeat()
+    private let activeEnergyType = HKQuantityType(.activeEnergyBurned)
+    private let basalEnergyType = HKQuantityType(.basalEnergyBurned)
+    private let exerciseTimeType = HKQuantityType(.appleExerciseTime)
+    private static let logger = Logger(subsystem: "Areyouok", category: "HealthKit")
 
     var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
 
-    private var readTypes: Set<HKSampleType> { Set(quantities.map { $0.type as HKSampleType } + [sleepType, heartbeatType]) }
+    private var workoutTypes: Set<HKSampleType> {
+        var types: Set<HKSampleType> = [HKObjectType.workoutType()]
+        if #available(iOS 18.0, watchOS 11.0, *) {
+            types.formUnion([HKQuantityType(.workoutEffortScore), HKQuantityType(.estimatedWorkoutEffortScore)])
+        }
+        return types
+    }
 
-    func requestAccess() async throws {
+    private var readTypes: Set<HKSampleType> {
+        workoutTypes.union(Set<HKSampleType>(quantities.map(\.type)))
+            .union([sleepType, heartbeatType, activeEnergyType, basalEnergyType, exerciseTimeType])
+    }
+
+    private var observedTypes: Set<HKSampleType> {
+        #if os(watchOS)
+        workoutTypes
+        #else
+        readTypes
+        #endif
+    }
+
+    private var authorizationTypes: Set<HKObjectType> {
         var types = Set(readTypes.map { $0 as HKObjectType })
         #if os(iOS)
         types.formUnion([HKCharacteristicType(.dateOfBirth), HKCharacteristicType(.biologicalSex)])
         #endif
-        try await store.requestAuthorization(toShare: [], read: types)
+        return types
     }
 
-    func readProfile(at now: Date, calendar: Calendar) -> UserProfile {
+    func requestAccess() async throws {
+        try await store.requestAuthorization(toShare: [], read: authorizationTypes)
+    }
+
+    func needsAdditionalAuthorization() async -> Bool {
+        guard isAvailable else { return false }
+        do {
+            return try await store.statusForAuthorizationRequest(toShare: [], read: authorizationTypes) == .shouldRequest
+        } catch {
+            if !Task.isCancelled { Self.logger.notice("Health authorization request status could not be checked.") }
+            return false
+        }
+    }
+
+    func readProfile(at now: Date, calendar: Calendar) -> (profile: UserProfile, age: Int?) {
         let sex: BiologicalSex
         switch try? store.biologicalSex().biologicalSex {
         case .male: sex = .male
@@ -58,14 +96,14 @@ final class HealthKitDataSource {
               let month = birthday.month, let day = birthday.day,
               let birthDate = gregorian.date(from: DateComponents(year: year, month: month, day: day)),
               let age = gregorian.dateComponents([.year], from: birthDate, to: now).year else {
-            return UserProfile(sex: sex)
+            return (UserProfile(sex: sex), nil)
         }
-        return UserProfile(age: age, sex: sex)
+        return (UserProfile(age: age, sex: sex), age)
     }
 
     func installObservers(_ onChange: @escaping @MainActor @Sendable () async -> Void) {
         guard isAvailable, observers.isEmpty else { return }
-        for type in readTypes {
+        for type in observedTypes {
             let query = HKObserverQuery(sampleType: type, predicate: nil) { _, complete, error in
                 guard error == nil else {
                     complete()
@@ -89,7 +127,7 @@ final class HealthKitDataSource {
 
     func enableBackgroundDelivery() async -> Bool {
         var enabled = true
-        for type in readTypes {
+        for type in observedTypes {
             do {
                 try await store.enableBackgroundDelivery(for: type, frequency: .hourly)
             } catch {
@@ -103,6 +141,15 @@ final class HealthKitDataSource {
         // Include one overnight boundary before the 14 complete days used by the baseline.
         let today = calendar.startOfDay(for: now)
         let start = calendar.date(byAdding: .day, value: -15, to: today) ?? today
+        let workoutStart = calendar.date(byAdding: .day, value: -28, to: today) ?? today
+        let basalStart = calendar.date(byAdding: .day, value: -14, to: today) ?? today
+        async let workouts = readWorkouts(from: workoutStart, through: now)
+        async let activeEnergy = readTotals(activeEnergyType, unit: .kilocalorie(), from: workoutStart,
+                                            to: now, interval: DateComponents(minute: 30))
+        async let exercise = readTotals(exerciseTimeType, unit: .minute(), from: workoutStart,
+                                        to: now, interval: DateComponents(minute: 30))
+        async let basal = readTotals(basalEnergyType, unit: .kilocalorie(), from: basalStart, to: today,
+                                     interval: DateComponents(calendar: calendar, timeZone: calendar.timeZone, day: 1))
         async let sleepResult = readSleep(from: start, through: now)
         let outcomes = await withTaskGroup(of: ReadOutcome<[MetricSample]>.self) { group in
             for quantity in quantities {
@@ -136,11 +183,126 @@ final class HealthKitDataSource {
         if !nativeRMSSD.isEmpty || !heartbeats.samples.isEmpty {
             failures.remove(.hrvRMSSD)
         } else if heartbeats.failed || records == nil { failures.insert(.hrvRMSSD) }
-        if failures.count == Metric.allCases.count { throw HealthReadError.unavailable }
+        data.workouts = await workouts
+        data.activityBuckets = HealthSampleProcessing.activityBuckets(energy: await activeEnergy, exercise: await exercise,
+                                                                      samples: data.samples)
+        data.dailyBasalEnergyKcal = HealthSampleProcessing.dailyBasalEnergy(await basal)
+        try Task.checkCancellation()
+        if failures.count == Metric.allCases.count, data.workouts.isEmpty, data.activityBuckets.isEmpty {
+            throw HealthReadError.unavailable
+        }
         data.derivedRMSSD = heartbeats.samples
         data.samples += heartbeats.samples
         data.failedMetrics = failures
         return data
+    }
+
+    private func readTotals(_ type: HKQuantityType, unit: HKUnit, from start: Date, to end: Date,
+                            interval: DateComponents) async -> [DateInterval: Double] {
+        guard start < end else { return [:] }
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictEndDate)
+        let query = HKStatisticsCollectionQueryDescriptor(predicate: .quantitySample(type: type, predicate: predicate),
+                                                          options: .cumulativeSum, anchorDate: start,
+                                                          intervalComponents: interval)
+        do {
+            let statistics = try await query.result(for: store)
+            var totals: [DateInterval: Double] = [:]
+            for row in statistics.statistics() where row.startDate >= start && row.startDate < end {
+                let intervalEnd = min(row.endDate, end)
+                guard intervalEnd > row.startDate,
+                      let total = row.sumQuantity()?.doubleValue(for: unit), total.isFinite, total > 0 else { continue }
+                if interval.day != nil, row.endDate > end { continue }
+                totals[DateInterval(start: row.startDate, end: intervalEnd)] = total
+            }
+            return totals
+        } catch {
+            if !Task.isCancelled { Self.logger.notice("Activity statistics unavailable for \(type.identifier, privacy: .public).") }
+            return [:]
+        }
+    }
+
+    private func readWorkouts(from start: Date, through now: Date) async -> [WorkoutRecord] {
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: now, options: .strictEndDate)
+        let workouts: [HKWorkout]
+        do {
+            let query = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [])
+            workouts = try await query.result(for: store).filter {
+                $0.startDate < $0.endDate && $0.endDate >= start && $0.endDate <= now
+            }
+        } catch {
+            if !Task.isCancelled { Self.logger.notice("Workout records could not be read.") }
+            return []
+        }
+        guard !workouts.isEmpty, !Task.isCancelled else { return [] }
+        var efforts: [UUID: Double] = [:]
+        if #available(iOS 18.0, watchOS 11.0, *) {
+            efforts = await readEfforts(for: predicate, at: now)
+        }
+        let heartRate = HKQuantityType(.heartRate)
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        return workouts.compactMap { workout in
+            let interval = DateInterval(start: workout.startDate, end: workout.endDate)
+            var energy = workout.statistics(for: activeEnergyType)?.sumQuantity()
+            if #unavailable(iOS 18.0, watchOS 11.0) {
+                energy = energy ?? workout.totalEnergyBurned
+            }
+            let activeDuration = workout.duration.isFinite && workout.duration > 0
+                ? min(workout.duration, interval.duration) : nil
+            return WorkoutRecord(interval: interval, category: Self.category(for: workout.workoutActivityType),
+                                 averageHeartRate: workout.statistics(for: heartRate)?.averageQuantity()?.doubleValue(for: bpm),
+                                 activeEnergyKcal: energy?.doubleValue(for: .kilocalorie()),
+                                 effortScore: efforts[workout.uuid], activeDuration: activeDuration)
+        }
+    }
+
+    @available(iOS 18.0, watchOS 11.0, *)
+    private func readEfforts(for predicate: NSPredicate, at now: Date) async -> [UUID: Double] {
+        // Query the relationships because editing effort after a workout can move its sample outside the workout's interval.
+        let query = HKWorkoutEffortRelationshipQueryDescriptor(predicate: predicate, anchor: nil, option: .default)
+        let effortType = HKQuantityType(.workoutEffortScore)
+        let estimatedType = HKQuantityType(.estimatedWorkoutEffortScore)
+        var recorded: [UUID: (value: Double, date: Date)] = [:]
+        var estimated = recorded
+        do {
+            let relationships = try await query.result(for: store).relationships
+            for relationship in relationships where relationship.activity == nil {
+                let id = relationship.workout.uuid
+                for case let sample as HKQuantitySample in relationship.samples ?? [] where sample.endDate <= now {
+                    let type = sample.quantityType
+                    guard type == effortType || type == estimatedType else { continue }
+                    let value = sample.quantity.doubleValue(for: .appleEffortScore())
+                    guard (1...10).contains(value) else { continue }
+                    if type == effortType, recorded[id].map({ $0.date < sample.endDate }) ?? true {
+                        recorded[id] = (value, sample.endDate)
+                    } else if type == estimatedType, estimated[id].map({ $0.date < sample.endDate }) ?? true {
+                        estimated[id] = (value, sample.endDate)
+                    }
+                }
+            }
+        } catch {
+            if !Task.isCancelled { Self.logger.notice("Workout effort could not be read. Using available workout statistics.") }
+        }
+        return recorded.merging(estimated) { user, _ in user }.mapValues(\.value)
+    }
+
+    private static func category(for activity: HKWorkoutActivityType) -> WorkoutCategory {
+        switch activity {
+        case .running, .cycling, .swimming, .rowing, .elliptical, .stairClimbing, .stairs,
+             .stepTraining, .jumpRope, .crossCountrySkiing, .cardioDance, .wheelchairRunPace:
+            return .cardio
+        case .traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining:
+            return .strength
+        case .highIntensityIntervalTraining, .basketball, .soccer, .rugby, .hockey, .boxing,
+             .kickboxing, .martialArts, .americanFootball, .australianFootball, .handball, .lacrosse,
+             .racquetball, .squash, .tennis, .waterPolo, .wrestling:
+            return .hiit
+        case .walking, .wheelchairWalkPace, .yoga, .flexibility, .taiChi, .mindAndBody,
+             .preparationAndRecovery, .cooldown, .pilates:
+            return .recovery
+        // HealthKit offers HIIT and cross training, with no separate CrossFit activity type.
+        default:
+            return .mixed
+        }
     }
 
     private struct ReadOutcome<Value: Sendable>: Sendable {

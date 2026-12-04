@@ -53,6 +53,8 @@ public struct VitalitySnapshot: Sendable {
     public let nightGate: NightGate
     public var hasIntradayEvidence: Bool { subscores[.daytime] != nil }
     public let napPoints: Double
+    public let workoutLoad: WorkoutLoadSnapshot?
+    public let workoutEvidenceAt: Date?
     public let isLowConfidence: Bool
     public let score: Int?
     public var level: VitalityLevel? { score.map(VitalityLevel.init) }
@@ -95,8 +97,10 @@ public enum LocalVitalityEngine {
 
     private struct DayAssessment {
         let score: Double
+        let scoreWithoutWorkout: Double
         let direction: Double
         let confidence: Double
+        let sensorNapConfidence: Double
         let napPoints: Double
         let signals: [MetricEvidence]
         let pulse: MetricEvidence
@@ -172,7 +176,10 @@ public enum LocalVitalityEngine {
                   mainSleep?.intersects(value.interval) != true else { return nil }
             return value
         }
-        let day = daytime(groups, check: input.quickCheck, nap: nap, after: recordedWake,
+        let workout = WorkoutLoadEngine.assess(
+            input, baseline: baseline, profile: profile, at: now, calendar: calendar
+        )
+        let day = daytime(groups, check: input.quickCheck, nap: nap, workout: workout, after: recordedWake,
                           at: now, baseline: baseline, referenceDay: referenceDay)
         let sleepScore = dimensionMean(sleep)
         let gateWeight = gateEvidence.reduce(0) { $0 + $1.0.influence * $1.1 }
@@ -190,7 +197,10 @@ public enum LocalVitalityEngine {
             gate.isActive ? dayLimit * min(anchor, score) / anchor : score
         }
         let dayScore = adjustedDayScore(day.score)
-        let salience = gate.isActive && day.direction >= 0 ? 0 : smoothstep((abs(day.direction) - 0.60) / 0.65)
+        let sensorSalience = gate.isActive && day.direction >= 0 ? 0 : smoothstep((abs(day.direction) - 0.60) / 0.65)
+        let workoutSalience = smoothstep(((workout?.rawPenalty ?? 0) - 4) / 24)
+            * smoothstep((anchor - day.score) / 8)
+        let salience = max(sensorSalience, workoutSalience)
         let dayTarget = 0.20 + 0.15 * salience
 
         var subscores: [Dimension: Double] = [:]
@@ -221,7 +231,13 @@ public enum LocalVitalityEngine {
             }
         let keyDrivers = drivers.filter { $0.1 != 0 }.sorted { abs($0.1) > abs($1.1) }.prefix(3).map(\.0)
         let napPoints = dayScore - adjustedDayScore(day.score - day.napPoints)
+        var workoutLoad = workout?.snapshot
+        let workoutPenalty = clamp(adjustedDayScore(day.scoreWithoutWorkout) - dayScore,
+                                   to: 0...WorkoutLoadEngine.maximumPenalty)
+        workoutLoad?.daytimePenalty = workoutPenalty
+        let workoutEvidenceAt = day.confidence > day.sensorNapConfidence || workoutPenalty > 0 ? workout?.evidenceAt : nil
         return VitalitySnapshot(assessedAt: now, nightGate: gate, napPoints: napPoints,
+                                workoutLoad: workoutLoad, workoutEvidenceAt: workoutEvidenceAt,
                                 isLowConfidence: gateOnly || (overnight == nil && day.confidence > 0),
                                 score: score.map { Int(clamp($0.rounded(), to: 0...100)) },
                                 subscores: subscores, effectiveWeights: weights, evidence: evidence, keyDrivers: keyDrivers,
@@ -249,6 +265,7 @@ public enum LocalVitalityEngine {
     }
 
     private static func daytime(_ groups: [Metric: [MetricSample]], check: QuickCheckSummary?, nap: NapSummary?,
+                                workout: WorkoutLoadEngine.Assessment?,
                                 after wake: Date?, at now: Date, baseline: PersonalBaseline,
                                 referenceDay: (MetricSample) -> Date) -> DayAssessment {
         func afterWake(_ date: Date) -> Bool {
@@ -319,12 +336,17 @@ public enum LocalVitalityEngine {
         let sensorDirection = weightedMean(sensorInputs) ?? 0
         let napFreshness = nap.flatMap { $0.asleepMinutes > 10 ? $0 : nil }
             .map { Freshness.daytimeWeight(age: now.timeIntervalSince($0.interval.end)) } ?? 0
-        let confidence = max(sensorConfidence, napFreshness)
-        let direction = confidence > 0 ? sensorDirection * sensorConfidence / confidence : 0
+        let sensorNapConfidence = max(sensorConfidence, napFreshness)
+        let direction = sensorNapConfidence > 0 ? sensorDirection * sensorConfidence / sensorNapConfidence : 0
         let bonus = nap.map { 8 * smoothstep((min($0.asleepMinutes, 40) - 10) / 30) } ?? 0
-        let napPoints = confidence > 0 ? bonus * napFreshness / confidence : 0
+        let napPoints = sensorNapConfidence > 0 ? bonus * napFreshness / sensorNapConfidence : 0
         let sensorScore = mappedDayScore(direction)
-        let total = clamp(sensorScore + napPoints, to: 0...100)
+        let workoutPenalty = workout?.rawPenalty ?? 0
+        let sensorPenalty = max(0, anchor - sensorScore)
+        let overlap = 0.75 * min(sensorPenalty, workoutPenalty)
+        let scoreAfterWorkout = clamp(sensorScore - workoutPenalty + overlap, to: 0...100)
+        let total = clamp(scoreAfterWorkout + napPoints, to: 0...100)
+        let scoreWithoutWorkout = clamp(sensorScore + napPoints, to: 0...100)
 
         func scored(_ item: DaySignal, weight: Double, direction: Double) -> MetricEvidence {
             let change = mappedDayScore(direction) - anchor
@@ -335,7 +357,9 @@ public enum LocalVitalityEngine {
         }
         let hrv = confirmedHRV.isEmpty ? [rmssd.evidence.sampledAt != nil ? rmssd.evidence : sdnn.evidence]
             : confirmedHRV.map { scored($0.0, weight: $0.1, direction: $0.2) }
-        return DayAssessment(score: total, direction: direction, confidence: confidence, napPoints: total - sensorScore,
+        return DayAssessment(score: total, scoreWithoutWorkout: scoreWithoutWorkout, direction: direction,
+                             confidence: max(sensorNapConfidence, workout?.confidence ?? 0),
+                             sensorNapConfidence: sensorNapConfidence, napPoints: total - scoreAfterWorkout,
                              signals: hrv, pulse: scored(pulse, weight: pulseFreshness, direction: confirmedPulse),
                              quickCheck: pickedCheck)
     }
@@ -414,7 +438,7 @@ public enum LocalVitalityEngine {
         min(range.upperBound, max(range.lowerBound, value))
     }
 
-    private static func smoothstep(_ value: Double) -> Double {
+    static func smoothstep(_ value: Double) -> Double {
         let u = clamp(value, to: 0...1)
         return u * u * (3 - 2 * u)
     }

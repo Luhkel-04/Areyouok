@@ -88,6 +88,8 @@ public struct SyncedAssessment: Codable, Equatable, Sendable {
     public let latestSampleAt: Date?
     public let latestHRVSampleAt: Date?
     let oldestDaytimeSampleAt: Date?
+    public fileprivate(set) var workoutLoad: WorkoutLoadSnapshot?
+    let workoutEvidenceAt: Date?
     // The phone may have processed the detection and used a newer passive reading.
     public let quickCheckID: UUID?
 
@@ -106,7 +108,9 @@ public struct SyncedAssessment: Codable, Equatable, Sendable {
         let daytimeTimes = active.filter { $0.dimension == .daytime }.compactMap(\.sampledAt)
         latestDaytimeSampleAt = daytimeTimes.max()
         oldestDaytimeSampleAt = daytimeTimes.min()
-        latestSampleAt = active.compactMap(\.sampledAt).max()
+        workoutLoad = snapshot.workoutLoad
+        workoutEvidenceAt = snapshot.workoutEvidenceAt
+        latestSampleAt = (active.compactMap(\.sampledAt) + [workoutEvidenceAt].compactMap { $0 }).max()
         latestHRVSampleAt = snapshot.evidence.filter { $0.metric.isHRV }.compactMap(\.sampledAt).max()
         self.quickCheckID = quickCheckID
     }
@@ -115,7 +119,8 @@ public struct SyncedAssessment: Codable, Equatable, Sendable {
     public var snapshot: VitalitySnapshot {
         VitalitySnapshot(assessedAt: assessedAt,
                          nightGate: .init(activeMetrics: nightGateActiveMetrics, loss: 0, concurrentLoss: 0),
-                         napPoints: 0, isLowConfidence: isLowConfidence, score: score, subscores: subscores,
+                         napPoints: 0, workoutLoad: workoutLoad, workoutEvidenceAt: workoutEvidenceAt,
+                         isLowConfidence: isLowConfidence, score: score, subscores: subscores,
                          effectiveWeights: effectiveWeights, evidence: [], keyDrivers: [],
                          feeling: feeling, context: context, quickCheck: nil)
     }
@@ -126,7 +131,9 @@ public struct SyncedAssessment: Codable, Equatable, Sendable {
     }
 
     func isValid(at now: Date) -> Bool {
-        let samples = [quickCheckSampledAt, latestDaytimeSampleAt, oldestDaytimeSampleAt, latestSampleAt, latestHRVSampleAt]
+        let samples = [quickCheckSampledAt, latestDaytimeSampleAt, oldestDaytimeSampleAt,
+                       latestSampleAt, latestHRVSampleAt, workoutEvidenceAt, workoutLoad?.latestWorkoutEndedAt,
+                       workoutLoad?.latestImplicitActivityEndedAt]
             .compactMap { $0 }
         return SyncPayload.accepts(assessedAt, relativeTo: now)
             && samples.allSatisfy {
@@ -135,6 +142,7 @@ public struct SyncedAssessment: Codable, Equatable, Sendable {
             && (score.map { (0...100).contains($0) } ?? true)
             && subscores.values.allSatisfy { (0...100).contains($0) }
             && effectiveWeights.values.allSatisfy { (0...1).contains($0) }
+            && workoutLoad?.isValid != false
             && nightGateActiveMetrics.count == Set(nightGateActiveMetrics).count
     }
 
@@ -158,7 +166,7 @@ public struct PhoneState: Codable, Equatable, Sendable {
     public let check: SyncedSelfCheck?
     public fileprivate(set) var advice: SyncedHeadline?
     public fileprivate(set) var history: SyncedHistory?
-    public let assessment: SyncedAssessment?
+    public fileprivate(set) var assessment: SyncedAssessment?
     public fileprivate(set) var baseline: PersonalBaseline?
     public let checkOrderingTime: Date?
 
@@ -258,8 +266,13 @@ public struct SyncPayload: Codable, Equatable, Sendable {
         guard case .phone(var state) = body else { throw Invalid.size }
         while true {
             if state.history?.trimForWire() != true, state.advice?.removeDetails() != true {
-                guard state.baseline != nil else { throw Invalid.size }
-                state.baseline = nil
+                if state.baseline != nil {
+                    state.baseline = nil
+                } else if state.assessment?.workoutLoad != nil {
+                    state.assessment?.workoutLoad = nil
+                } else {
+                    throw Invalid.size
+                }
             }
             let data = try encoder.encode(SyncPayload(.phone(state), stamp: stamp))
             if data.count <= Self.maxWireBytes { return data }

@@ -64,6 +64,16 @@ public struct AdvisorSummary: Encodable, Sendable {
         public let meanBPM, peakBPM, standardDeviationBPM, changeBPM: Double
     }
 
+    public struct WorkoutLoad: Encodable, Sendable {
+        public let level: WorkoutLoadLevel
+        public let relativeRatio: Double
+        public let minutesSinceLatestWorkout: Int?
+        public let latestCategory: WorkoutCategory?
+        public let todayWorkoutCount: Int
+        public let isBuildingBaseline: Bool
+        public let source: WorkoutLoadSnapshot.Source?
+    }
+
     public let score: Int?
     public let nightGateActive: Bool
     public let isLowConfidence: Bool
@@ -73,6 +83,7 @@ public struct AdvisorSummary: Encodable, Sendable {
     public let context: ActivityContext
     public let feeling: Feeling
     public let quickCheck: Check?
+    public let workoutLoad: WorkoutLoad?
     public private(set) var customContext: String?
     public private(set) var userNote: String?
     public private(set) var recentChecks: [RecentCheckSummary]?
@@ -100,6 +111,14 @@ public struct AdvisorSummary: Encodable, Sendable {
         let now = snapshot.assessedAt
         func minutes(since date: Date) -> Int {
             Int(min(Double(Int32.max), max(0, now.timeIntervalSince(date) / 60)))
+        }
+        workoutLoad = snapshot.workoutLoad.map {
+            let fromRings = $0.latestActivitySource == .activityRings
+            return WorkoutLoad(level: $0.level, relativeRatio: $0.relativeRatio,
+                               minutesSinceLatestWorkout: $0.latestActivityEndedAt.map(minutes),
+                               latestCategory: fromRings ? nil : $0.latestWorkoutCategory,
+                               todayWorkoutCount: $0.todayWorkoutCount,
+                               isBuildingBaseline: $0.isBuildingBaseline, source: fromRings ? .activityRings : nil)
         }
         evidence = snapshot.evidence.map {
             Evidence(metric: $0.metric, dimension: $0.dimension, freshness: $0.freshness,
@@ -142,6 +161,7 @@ public enum AdvisorPrompt {
         if summary.feeling == .unreported {
             return """
             体感尚未填写。只从 subscores 中有正权重的可用维度选一项。
+            workoutLoad.relativeRatio 大于 1 表示近期运动的残余负荷超过参考值，可以优先考虑 daytime。
             只返回 JSON 对象 {"focus":"维度名"}，维度可为 sleep、nightVitals 或 daytime。
             \(json)\(customContextBlock)
             """
@@ -153,6 +173,7 @@ public enum AdvisorPrompt {
         daytime 使用近期窗口，持续明显偏离时会升权。nightGateActive 为真时，日内恢复不能抬高夜间和睡眠的合成分。门控是本地评分规则，不能用于诊断。
         isLowConfidence 表示夜间及睡眠依据不足。日间与夜间 HRV 均优先 RMSSD，其次 SDNN，各自使用独立的对数基线。
         isBuildingBaseline 为 true 表示个人历史不足，偏离度仍在估计中。
+        workoutLoad 是近期运动的脱敏摘要。relativeRatio 大于 1 表示残余负荷超过参考值。若负荷仍高，即使心率和 HRV 已回到平时范围，也应结合恢复期建议休息或放缓活动。分钟数从最近的运动或活动切片结束算起。source 为 activityRings 时，最近的依据来自活动圆环。历史不足时谨慎解读。
         feeling 为 great 表示用户主观感觉状态绝佳，属于已填写体感。
         feeling 为 unwell 时必须给出 safetyAlert，提示停止活动、休息、必要时就医，禁止建议继续高强度运动。
         \(SafetyGuardrail.disclaimer)

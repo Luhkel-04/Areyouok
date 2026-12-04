@@ -12,7 +12,8 @@ public struct WidgetVitalitySnapshot: Codable, Equatable, Sendable {
     public init(_ snapshot: VitalitySnapshot, calendar: Calendar = .current) {
         let active = snapshot.contributingEvidence
         let oldestDaytime = active.filter { $0.dimension == .daytime }.compactMap(\.sampledAt).min()
-        self.init(snapshot, sampledAt: active.compactMap(\.sampledAt).max(),
+        let latest = (active.compactMap(\.sampledAt) + [snapshot.workoutEvidenceAt].compactMap { $0 }).max()
+        self.init(snapshot, sampledAt: latest,
                   daytimeSampleAt: oldestDaytime, calendar: calendar)
     }
 
@@ -32,7 +33,9 @@ public struct WidgetVitalitySnapshot: Codable, Equatable, Sendable {
         updatedAt = snapshot.assessedAt
         let midnight = calendar.dateInterval(of: .day, for: updatedAt)?.end ?? updatedAt.addingTimeInterval(86400)
         let daytimeExpiry = daytimeSampleAt?.addingTimeInterval(4 * 3600)
-        expiresAt = min(updatedAt.addingTimeInterval(3600), midnight, daytimeExpiry ?? midnight, validUntil ?? midnight)
+        let workoutExpiry = snapshot.workoutEvidenceAt?.addingTimeInterval(WorkoutLoadEngine.residualWindow)
+        expiresAt = min(updatedAt.addingTimeInterval(3600), midnight, daytimeExpiry ?? midnight,
+                        workoutExpiry ?? midnight, validUntil ?? midnight)
     }
 
     public enum Display: Equatable { case alert, missing, stale, current }

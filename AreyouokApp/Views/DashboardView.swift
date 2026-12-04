@@ -1,6 +1,30 @@
 import SwiftUI
 import AreyouokCore
 
+private extension WorkoutLoadLevel {
+    var title: String {
+        switch self {
+        case .none: "无"
+        case .light: "偏低"
+        case .moderate: "适中"
+        case .high: "偏高"
+        case .excessive: "很高"
+        }
+    }
+}
+
+private extension WorkoutCategory {
+    var title: String {
+        switch self {
+        case .cardio: "有氧训练"
+        case .strength: "力量训练"
+        case .hiit: "高强度训练"
+        case .mixed: "综合运动"
+        case .recovery: "轻量恢复活动"
+        }
+    }
+}
+
 struct DashboardView: View {
     let store: AssessmentStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,7 +43,18 @@ struct DashboardView: View {
                         .font(.footnote.weight(.semibold))
                 }
                 scoreRing
-                if let message = store.healthStatus.message {
+                workoutLoadCard
+                if store.mockProfile == nil,
+                   store.healthStatus == .ready, store.needsAdditionalHealthAccess {
+                    Button {
+                        Task { await store.requestHealthAccess() }
+                    } label: {
+                        Label("补充连接苹果健康（训练与活动消耗）", systemImage: "heart.text.square")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.isRequestingHealthAccess)
+                } else if let message = store.healthStatus.message {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(message, systemImage: "heart.text.square")
                             .font(.subheadline)
@@ -102,8 +137,42 @@ struct DashboardView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var workoutLoadCard: some View {
+        let load = store.snapshot.workoutLoad
+        let todayLevel = load?.todayLevel ?? .none
+        let recovering = (load?.daytimePenalty ?? 0) > 0
+        let recordedWorkout = (load?.todayWorkoutCount ?? 0) > 0
+        let hasActivityToday = recordedWorkout || load?.hasImplicitActivityToday == true
+        let title = hasActivityToday ? "今日负荷 · \(todayLevel.title)" : "今日负荷 · 暂无记录"
+        let end = recordedWorkout ? load?.latestWorkoutEndedAt : load?.latestActivityEndedAt
+        let fromRings = !recordedWorkout && load?.latestActivitySource == .activityRings
+        let source = fromRings ? "活动圆环消耗" : load?.latestWorkoutCategory?.title
+        let recovery = fromRings || load?.latestImplicitActivityEndedAt != nil ? "近期活动仍在恢复" : "近期训练仍在恢复"
+        let detail = end.flatMap { date -> String? in
+            guard hasActivityToday || recovering, let source else { return nil }
+            let age = ageLabel(store.snapshot.assessedAt.timeIntervalSince(date))
+            return "\(age) · \(source) · \(recovering ? recovery : "当前无扣分")"
+        }
+
+        return VStack(alignment: .leading, spacing: 5) {
+            Label(title, systemImage: "figure.run").font(.subheadline.weight(.semibold))
+            if let detail { Text(detail).font(.footnote) }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 18))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel([title, detail].compactMap { $0 }.joined(separator: "，"))
+    }
+
     private var baselineDetails: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let drivers = store.snapshot.keyDrivers.map {
+            let name = $0.source == .quickCheck ? "即时检测" : $0.metric.title
+            return "\(name)\($0.scoreChange > 0 ? " ↑" : " ↓")"
+        }
+        let workout = (store.snapshot.workoutLoad?.daytimePenalty ?? 0) >= 1 ? ["运动残余负荷 ↓"] : []
+        let summary = (workout + drivers).prefix(3).joined(separator: "、")
+        return VStack(alignment: .leading, spacing: 14) {
             Text("评分依据").font(.title3.bold()).accessibilityAddTraits(.isHeader)
             if store.snapshot.score != nil, store.snapshot.isLowConfidence {
                 Text("夜间及睡眠依据不足 · 低置信度").font(.footnote)
@@ -112,12 +181,8 @@ struct DashboardView: View {
                 let metrics = store.snapshot.nightGate.activeMetrics.map(\.title).joined(separator: "、")
                 Text("夜间异常门控 · \(metrics) · 日内恢复加分受限").font(.footnote)
             }
-            if !store.snapshot.keyDrivers.isEmpty {
-                let drivers = store.snapshot.keyDrivers.map {
-                    let name = $0.source == .quickCheck ? "即时检测" : $0.metric.title
-                    return "\(name)\($0.scoreChange > 0 ? " ↑" : " ↓")"
-                }.joined(separator: "、")
-                Text("主要影响 · \(drivers)").font(.footnote)
+            if !summary.isEmpty {
+                Text("主要影响 · \(summary)").font(.footnote)
             }
             ForEach(dimensions, id: \.self) { dimension in
                 DisclosureGroup {
@@ -127,6 +192,13 @@ struct DashboardView: View {
                         }
                         if dimension == .daytime, store.snapshot.napPoints > 0 {
                             Text("小憩 \(signedPoints(store.snapshot.napPoints)) 分").font(.footnote)
+                        }
+                        if dimension == .daytime, let load = store.snapshot.workoutLoad,
+                           load.daytimePenalty > 0, let end = store.snapshot.workoutEvidenceAt {
+                            let age = ageLabel(store.snapshot.assessedAt.timeIntervalSince(end))
+                            let points = load.daytimePenalty.formatted(.number.precision(.fractionLength(0...1)))
+                            let deduction = load.daytimePenalty < 0.1 ? "扣分不到 0.1" : "−\(points)"
+                            Text("近期运动残余负荷 \(deduction) 分 · \(age)").font(.footnote)
                         }
                         if dimension == .sleep, let stages = store.sleep?.stages {
                             Text("核心睡眠 \(Int(stages.coreMinutes.rounded())) 分钟 · 深睡 \(Int(stages.deepMinutes.rounded())) 分钟 · REM \(Int(stages.remMinutes.rounded())) 分钟")

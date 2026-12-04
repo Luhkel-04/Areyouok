@@ -4,6 +4,9 @@ import AreyouokCore
 struct HealthData: Sendable {
     var samples: [MetricSample] = []
     var sleep: [SleepEpisode] = []
+    var workouts: [WorkoutRecord] = []
+    var activityBuckets: [ActivityBucket] = []
+    var dailyBasalEnergyKcal: Double?
     var failedMetrics: Set<Metric> = []
     var readings: HealthReadings?
     var derivedRMSSD: [MetricSample] = []
@@ -48,6 +51,39 @@ struct SleepEpisode: Sendable {
 }
 
 enum HealthSampleProcessing {
+    static func activityBuckets(energy: [DateInterval: Double], exercise: [DateInterval: Double],
+                                samples: [MetricSample]) -> [ActivityBucket] {
+        let spans = Set(energy.keys).union(exercise.keys).sorted { $0.start < $1.start }
+        guard !spans.isEmpty else { return [] }
+        let pulse = samples.filter {
+            $0.metric == .heartRate && $0.period == .daytime && $0.metric.accepts($0.value)
+        }.sorted { $0.sampledAt < $1.sampledAt }
+        var index = pulse.startIndex
+        return spans.compactMap { span in
+            while index < pulse.endIndex, pulse[index].sampledAt < span.start { index += 1 }
+            let start = index
+            var total = 0.0
+            while index < pulse.endIndex, pulse[index].sampledAt < span.end {
+                total += pulse[index].value
+                index += 1
+            }
+            let average = index > start ? total / Double(index - start) : nil
+            return ActivityBucket(interval: span, activeEnergyKcal: energy[span, default: 0],
+                                  exerciseMinutes: min(span.duration / 60, exercise[span, default: 0]),
+                                  averageHeartRate: average)
+        }
+    }
+
+    static func dailyBasalEnergy(_ totals: [DateInterval: Double]) -> Double? {
+        let days = totals.compactMap { span, energy -> Double? in
+            guard span.duration > 0 else { return nil }
+            let daily = energy * 86_400 / span.duration
+            return (900...4000).contains(daily) ? daily : nil
+        }.sorted()
+        guard !days.isEmpty else { return nil }
+        return (days[(days.count - 1) / 2] + days[days.count / 2]) / 2
+    }
+
     struct HRVWindow {
         let interval: DateInterval
         let wake: Date

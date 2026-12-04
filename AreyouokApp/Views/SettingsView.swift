@@ -223,9 +223,7 @@ struct SettingsView: View {
             Text("HealthKit 诊断")
         } footer: {
             Text("若未读到样本，可在 iPhone 的「健康 → 个人头像 → App 和服务」检查 Areyouok 的读取权限。")
-                if #available(iOS 27.0, *) {
-                    Text("升级后可点上方「请求苹果健康读取权限」，补充授权 RMSSD。")
-                }
+            Text("升级后可点上方「请求苹果健康读取权限」，补充授权训练、活动消耗和系统支持的健康指标。")
         }
     }
 

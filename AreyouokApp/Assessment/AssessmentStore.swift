@@ -53,6 +53,7 @@ final class AssessmentStore {
     private(set) var failedMetrics: Set<Metric> = []
     private(set) var historyIssue = false
     private(set) var isRequestingHealthAccess = false
+    private(set) var needsAdditionalHealthAccess = false
     private(set) var isSelfChecking = false
     @ObservationIgnored private let connectivity = ConnectivitySession()
     @ObservationIgnored private var publishedState: PhoneState?
@@ -69,6 +70,7 @@ final class AssessmentStore {
     @ObservationIgnored private let historyFile = AssessmentHistoryStore()
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var healthProfile = UserProfile.default
+    @ObservationIgnored private var healthAge: Int?
     @ObservationIgnored private var historyLoaded = false
     @ObservationIgnored private var historyNeedsSave = false
     @ObservationIgnored private var data = HealthData()
@@ -310,7 +312,12 @@ final class AssessmentStore {
         updateAssessment()
         refreshAdvisorKeyStatus()
         resumeWatchSelfCheck()
-        let read = await refreshLocal()
+        async let localRead = refreshLocal()
+        if mockProfile == nil, defaults.bool(forKey: "didRequestHealthAccess") {
+            let shouldRequest = await health.needsAdditionalAuthorization()
+            if mockProfile == nil, !Task.isCancelled { needsAdditionalHealthAccess = shouldRequest }
+        }
+        let read = await localRead
         guard read, !Task.isCancelled, !isSelfChecking, adviceTask == nil,
               UIApplication.shared.applicationState == .active else { return }
         requestAdvice()
@@ -346,9 +353,10 @@ final class AssessmentStore {
             defaults.set(true, forKey: "didRequestHealthAccess")
             backgroundDelivery = nil
             startObservingIfNeeded()
+            if let healthTask { _ = await healthTask.value }
             await refreshForeground()
         } catch {
-            if mockProfile == nil { healthStatus = .failed }
+            if mockProfile == nil, healthStatus != .ready { healthStatus = .failed }
         }
     }
 
@@ -369,6 +377,7 @@ final class AssessmentStore {
         baselineDay = nil
         sleep = nil
         failedMetrics = []
+        needsAdditionalHealthAccess = false
         lastReadAt = nil
         updateAssessment()
         if profile == nil { startObservingIfNeeded() }
@@ -673,7 +682,9 @@ final class AssessmentStore {
                 return false
             }
             if lastReadAt == nil { healthStatus = .reading }
-            healthProfile = health.readProfile(at: now, calendar: calendar)
+            let demographics = health.readProfile(at: now, calendar: calendar)
+            healthProfile = demographics.profile
+            healthAge = demographics.age
             let profile = profilePreferences.profile(using: healthProfile)
             if history.syncedPreferences != SyncedPreferences(profile) {
                 history.syncedPreferences = SyncedPreferences(profile)
@@ -731,7 +742,9 @@ final class AssessmentStore {
             AssessmentInput(samples: data.samples, sleepStages: sleep?.stages,
                             quickCheck: mockProfile == nil ? history.latestQuickCheck : nil,
                             context: check?.context ?? .other, feeling: check?.feeling ?? .unreported,
-                            mainSleep: sleep?.interval),
+                            mainSleep: sleep?.interval, workouts: data.workouts,
+                            workoutAge: mockProfile == nil && profilePreferences.ageBand == nil ? healthAge : nil,
+                            activityBuckets: data.activityBuckets, dailyBasalEnergyKcal: data.dailyBasalEnergyKcal),
             baseline: baseline, profile: userProfile, at: now, calendar: calendar
         )
         self.sleep = sleep
@@ -747,6 +760,11 @@ final class AssessmentStore {
     private func canApplyAdvice(from original: VitalitySnapshot, to current: VitalitySnapshot) -> Bool {
         original.context == current.context && original.feeling == current.feeling && current.feeling != .unwell
             && AdviceReference(current).matchesAdvice(AdviceReference(original))
+            && original.workoutEvidenceAt == current.workoutEvidenceAt
+            && original.workoutLoad?.latestActivityEndedAt == current.workoutLoad?.latestActivityEndedAt
+            && original.workoutLoad?.latestActivitySource == current.workoutLoad?.latestActivitySource
+            && original.workoutLoad?.level == current.workoutLoad?.level
+            && ((original.workoutLoad?.daytimePenalty ?? 0) > 0) == ((current.workoutLoad?.daytimePenalty ?? 0) > 0)
             && original.evidence.filter { $0.influence > 0 }.allSatisfy { old in
                 current.evidence.contains {
                     $0.metric == old.metric && $0.dimension == old.dimension
@@ -970,7 +988,11 @@ final class AssessmentStore {
             let sampledAt = index == 0 ? now : afternoon
             let baseline = PersonalBaselineEngine().build(history: data.samples, profile: userProfile,
                                                            at: sampledAt, calendar: calendar)
-            let result = LocalVitalityEngine.assess(AssessmentInput(samples: data.samples, mainSleep: data.latestSleep(at: sampledAt)?.interval),
+            let result = LocalVitalityEngine.assess(AssessmentInput(samples: data.samples,
+                                                                    mainSleep: data.latestSleep(at: sampledAt)?.interval,
+                                                                    workouts: data.workouts,
+                                                                    activityBuckets: data.activityBuckets,
+                                                                    dailyBasalEnergyKcal: data.dailyBasalEnergyKcal),
                                                     baseline: baseline,
                                                     profile: userProfile, at: sampledAt, calendar: calendar)
             return DailyAssessment(snapshot: result, at: sampledAt)

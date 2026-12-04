@@ -113,17 +113,28 @@ public struct AssessmentInput: Sendable {
     public let quickCheck: QuickCheckSummary?
     public let mainSleep: DateInterval?
     public let nap: NapSummary?
+    public let workouts: [WorkoutRecord]
+    public let activityBuckets: [ActivityBucket]
+    public let dailyBasalEnergyKcal: Double?
+    /// In-memory age for estimating workout heart rate reserve.
+    let workoutAge: Int?
     public let context: ActivityContext
     public let feeling: Feeling
 
     public init(samples: [MetricSample] = [], sleepStages: SleepStages? = nil,
                 quickCheck: QuickCheckSummary? = nil, context: ActivityContext = .other,
-                feeling: Feeling = .unreported, mainSleep: DateInterval? = nil, nap: NapSummary? = nil) {
+                feeling: Feeling = .unreported, mainSleep: DateInterval? = nil, nap: NapSummary? = nil,
+                workouts: [WorkoutRecord] = [], workoutAge: Int? = nil,
+                activityBuckets: [ActivityBucket] = [], dailyBasalEnergyKcal: Double? = nil) {
         self.samples = samples
         self.sleepStages = sleepStages
         self.quickCheck = quickCheck
         self.mainSleep = mainSleep
         self.nap = nap
+        self.workouts = workouts
+        self.activityBuckets = activityBuckets
+        self.dailyBasalEnergyKcal = dailyBasalEnergyKcal
+        self.workoutAge = workoutAge.flatMap { (18...120).contains($0) ? $0 : nil }
         self.context = context
         self.feeling = feeling
     }

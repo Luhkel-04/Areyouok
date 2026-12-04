@@ -51,11 +51,12 @@ public enum LocalAdvisor {
     public static func advice(for snapshot: VitalitySnapshot) -> VitalityAdvice {
         if let alert = SafetyGuardrail.alert(for: snapshot.feeling) { return alert }
         if snapshot.feeling == .unreported { return sensorSummary(snapshot) }
+        let recovering = (snapshot.workoutLoad?.daytimePenalty ?? 0) > 0
         let caution: CautionLevel
         switch snapshot.level {
         case .rest: caution = .restNow
         case .moderate, nil: caution = .paceDown
-        case .peak, .good: caution = snapshot.feeling == .tired ? .paceDown : .normal
+        case .peak, .good: caution = snapshot.feeling == .tired || recovering ? .paceDown : .normal
         }
         let headline: String
         let action: String
@@ -73,8 +74,10 @@ public enum LocalAdvisor {
             note = "晨间依据有缺项，已按可用样本估分。"
         }
         else { note = "结果依据本次可用样本。" }
-        return .init(headline: snapshot.score == nil ? "数据不足" : headline, summary: note,
-                     actionAdvice: [action], keyDrivers: snapshot.keyDrivers.map { $0.metric.label },
+        let summary = recovering ? "近期运动仍在恢复期。\(note)" : note
+        let actions = recovering && caution == .paceDown ? ["留出恢复时间，先做轻松活动。"] : [action]
+        return .init(headline: snapshot.score == nil ? "数据不足" : headline, summary: summary,
+                     actionAdvice: actions, keyDrivers: snapshot.keyDrivers.map { $0.metric.label },
                      cautionLevel: caution, dataConfidenceNote: note)
     }
 
@@ -95,8 +98,11 @@ public enum LocalAdvisor {
             title = snapshot.score == nil ? "数据不足" : "本次活力评分"
         }
         let note = snapshot.isLowConfidence ? "夜间及睡眠依据不足，尚未填写本次体感。" : "尚未填写本次体感。"
-        return .init(headline: title, summary: note, actionAdvice: ["可以在即时自查中记录感受。"],
-                     keyDrivers: snapshot.keyDrivers.map { $0.metric.label }, cautionLevel: .normal,
+        let recovering = (snapshot.workoutLoad?.daytimePenalty ?? 0) > 0
+        let summary = recovering ? "近期运动仍有残余负荷。\(note)" : note
+        let action = recovering ? "可先放缓活动，留意体感。" : "可以在即时自查中记录感受。"
+        return .init(headline: title, summary: summary, actionAdvice: [action],
+                     keyDrivers: snapshot.keyDrivers.map { $0.metric.label }, cautionLevel: recovering ? .paceDown : .normal,
                      dataConfidenceNote: note)
     }
 }
