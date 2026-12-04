@@ -143,44 +143,64 @@ private struct MetricDimensionView: View {
     let dimension: AreyouokCore.Dimension
 
     var body: some View {
+        let palette = OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0))
+        let ink: Color = palette.prefersDarkText ? .black : .white
         MetricsPage(store: store, title: dimension.title) {
             ForEach(MetricCurveItem.allCases.filter { $0.dimension == dimension }, id: \.self) { item in
                 NavigationLink(value: item) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 0) {
                         HStack {
-                            Text(item.title).font(.headline)
+                            Text(item.title).font(.title3.weight(.semibold))
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption)
                         }
-                        Text(item.reading(in: store)).font(.title3.monospacedDigit())
-                        if item == .activeEnergy {
-                            if let date = store.lastReadAt {
-                                Text("今日累计 · \(date.formatted(date: .abbreviated, time: .shortened)) 更新")
-                            } else {
-                                Text("今日累计 · 动态能量")
-                            }
-                            Text("暂无个人基线")
-                        } else {
-                            let evidence = item.evidence(in: store)
-                            if let evidence, let date = evidence.sampledAt {
-                                let source = evidence.source == .quickCheck ? "即时检测" : evidence.metric.hrvSourceName
-                                Text([source, evidence.freshness.title, date.formatted(.relative(presentation: .named))]
-                                    .compactMap { $0 }.joined(separator: " · "))
-                            }
-                            if let metric = evidence?.metric ?? item.metrics.first {
-                                let entry = evidence?.baseline ?? store.baseline.entry(for: metric, period: item.period)
-                                if let center = entry.personalCenter {
-                                    Text("个人基线 \(item.formatted(center)) · \(entry.days) 天")
-                                } else {
-                                    Text("个人基线建立中")
-                                }
-                            }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(ink.opacity(0.13))
+                        .overlay(alignment: .bottom) { Rectangle().fill(ink.opacity(0.08)).frame(height: 1) }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.reading(in: store))
+                                .font(.headline.monospacedDigit())
+                                .foregroundStyle(ink)
+                            details(for: item)
                         }
+                        .font(.footnote)
+                        .foregroundStyle(ink.opacity(0.75))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ink.opacity(0.06))
                     }
-                    .font(.footnote)
-                    .metricCard()
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder private func details(for item: MetricCurveItem) -> some View {
+        if item == .activeEnergy {
+            if let date = store.lastReadAt {
+                Text("今日累计 · \(date.formatted(date: .abbreviated, time: .shortened)) 更新")
+            } else {
+                Text("今日累计 · 动态能量")
+            }
+            Text("暂无个人基线")
+        } else {
+            let evidence = item.evidence(in: store)
+            if let evidence, let date = evidence.sampledAt {
+                let source = evidence.source == .quickCheck ? "即时检测" : evidence.metric.hrvSourceName
+                Text([source, evidence.freshness.title, date.formatted(.relative(presentation: .named))]
+                    .compactMap { $0 }.joined(separator: " · "))
+            }
+            if let metric = evidence?.metric ?? item.metrics.first {
+                let entry = evidence?.baseline ?? store.baseline.entry(for: metric, period: item.period)
+                if let center = entry.personalCenter {
+                    Text("个人基线 \(item.formatted(center)) · \(entry.days) 天")
+                } else {
+                    Text("个人基线建立中")
+                }
             }
         }
     }

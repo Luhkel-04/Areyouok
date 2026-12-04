@@ -8,6 +8,8 @@ struct MetricCurveView: View {
     @State private var granularity: MetricCurveGranularity
     @State private var state: LoadState = .loading
     @State private var retry = 0
+    @State private var selectedPoint: MetricSeriesPoint?
+    @ScaledMetric(relativeTo: .subheadline) private var calloutSpace: CGFloat = 52
 
     private enum LoadState {
         case loading
@@ -71,6 +73,7 @@ struct MetricCurveView: View {
             }
         }
         .task(id: request) {
+            selectedPoint = nil
             state = .loading
             do {
                 let points = try await store.loadCurveSeries(for: item, granularity: request.granularity)
@@ -137,6 +140,22 @@ struct MetricCurveView: View {
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: baseline.metric == .hrvSDNN ? [2, 3] : [6, 3]))
                         .foregroundStyle(.black.opacity(0.6))
                 }
+                if let selected = selectedPoint {
+                    RuleMark(x: .value("选中时间", selected.date))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .foregroundStyle(accent.opacity(0.45))
+                        .accessibilityHidden(true)
+                    PointMark(x: .value("周期", selected.date), y: .value(item.unit, selected.value))
+                        .symbol {
+                            Circle()
+                                .fill(accent)
+                                .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+                                .frame(width: 13, height: 13)
+                        }
+                        .annotation(position: .top, spacing: 8, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                            callout(for: selected)
+                        }
+                }
             }
             .chartXScale(domain: (starts.first ?? points[0].date)...(starts.last ?? points[points.count - 1].date))
             .chartYScale(domain: domain)
@@ -155,8 +174,26 @@ struct MetricCurveView: View {
                     }
                 }
             }
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(SpatialTapGesture().onEnded { tap in
+                            guard let anchor = proxy.plotFrame else { return }
+                            let frame = geometry[anchor]
+                            let location = CGPoint(x: tap.location.x - frame.minX, y: tap.location.y - frame.minY)
+                            // An endpoint's symbol can extend a few points beyond the plot.
+                            let hit = frame.insetBy(dx: -6, dy: -6).contains(tap.location)
+                                ? nearestPoint(to: location, in: points, proxy: proxy) : nil
+                            selectedPoint = hit?.date == selectedPoint?.date ? nil : hit
+                        })
+                        .accessibilityHidden(true)
+                }
+            }
             .frame(height: 210)
+            .padding(.top, calloutSpace)
             .environment(\.colorScheme, .light)
+            .sensoryFeedback(.selection, trigger: selectedPoint?.date)
 
             if sources.contains(.hrvRMSSD) || sources.contains(.hrvSDNN) {
                 Text(sources.compactMap { $0 == .hrvRMSSD ? "● RMSSD" : "◆ SDNN" }.joined(separator: "　")).font(.caption)
@@ -165,6 +202,56 @@ struct MetricCurveView: View {
                 let name = baseline.metric.hrvSourceName.map { " · \($0)" } ?? ""
                 Text("个人基线\(name)　\(item.formatted(baseline.center))").font(.caption)
             }
+        }
+    }
+
+    private func nearestPoint(to location: CGPoint, in points: [MetricSeriesPoint], proxy: ChartProxy) -> MetricSeriesPoint? {
+        var nearest: MetricSeriesPoint?
+        var distanceLimit: CGFloat = 38
+        for point in points {
+            guard let position = proxy.position(for: (x: point.date, y: point.value)) else { continue }
+            let distance = hypot(position.x - location.x, position.y - location.y)
+            if distance <= distanceLimit {
+                nearest = point
+                distanceLimit = distance
+            }
+        }
+        return nearest
+    }
+
+    private func callout(for point: MetricSeriesPoint) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(item.formatted(point.value)).font(.subheadline.bold().monospacedDigit())
+                if let source = point.metric?.hrvSourceName { Text(source).font(.caption2) }
+            }
+            Text(periodLabel(for: point.date)).font(.caption).foregroundStyle(.black.opacity(0.72))
+        }
+        .foregroundStyle(.black)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(red: 1, green: 0.985, blue: 0.95), in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.black.opacity(0.12)) }
+        .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
+        .allowsHitTesting(false)
+    }
+
+    private func periodLabel(for date: Date) -> String {
+        let calendar = Calendar.current
+        func monthDay(_ date: Date) -> String {
+            "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日"
+        }
+        switch granularity {
+        case .hourly:
+            let time = String(format: "%02d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
+            return "\(monthDay(date)) \(time)"
+        case .daily:
+            return monthDay(date)
+        case .weekly:
+            guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else { return monthDay(date) }
+            return "\(monthDay(week.start))–\(monthDay(week.end.addingTimeInterval(-1)))"
+        case .monthly:
+            return "\(calendar.component(.year, from: date))年\(calendar.component(.month, from: date))月"
         }
     }
 
