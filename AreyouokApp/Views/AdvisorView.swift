@@ -3,232 +3,271 @@ import AreyouokCore
 
 struct AdvisorView: View {
     let store: AssessmentStore
-    let openSettings: () -> Void
+    @State private var path = NavigationPath()
     @Environment(\.isDockHidden) private var isDockHidden
-    @FocusState private var decisionFocused: Bool
-    @State private var showingCheck = false
-    @State private var question = ""
-
-    private var palette: SRGBColor { OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0)) }
-    private var ink: Color { palette.prefersDarkText ? .black : .white }
+    private enum Destination: Hashable { case contents }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
-                    SafetyAlertView(advice: alert)
-                }
-                if let profile = store.mockProfile {
-                    Label("模拟数据 · \(profile.title)", systemImage: "testtube.2")
-                        .font(.footnote.weight(.semibold))
-                }
-                adviceAndSelfCheck
-                if store.snapshot.feeling != .unwell, store.snapshot.score != nil {
-                    decisionCard
-                }
-                Text(SafetyGuardrail.disclaimer)
-                    .font(.footnote)
-                    .foregroundStyle(ink.opacity(0.70))
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-            .frame(maxWidth: 620)
-            .frame(maxWidth: .infinity)
-        }
-        .background {
-            VitalityBackground(palette: palette)
-                .ignoresSafeArea()
-        }
-        .foregroundStyle(ink)
-        .refreshable { await store.refreshForeground() }
-        .scrollDismissesKeyboard(.interactively)
-        .onChange(of: decisionFocused) { _, focused in
-            isDockHidden.wrappedValue = focused
-        }
-        .onDisappear {
-            if decisionFocused {
-                decisionFocused = false
-                isDockHidden.wrappedValue = false
-            }
-        }
-        .navigationTitle("建议与自查")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .sheet(isPresented: $showingCheck) {
-            SelfCheckView(store: store)
-        }
-        .tint(Color(red: 0.15, green: 0.27, blue: 0.23))
-    }
-
-    private var adviceAndSelfCheck: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if store.snapshot.feeling != .unwell {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(store.advice.headline).font(.title3.bold())
-                    if store.advice.summary != store.advice.dataConfidenceNote {
-                        Text(store.advice.summary).font(.subheadline)
+        NavigationStack(path: $path) {
+            MetricsPage(store: store, title: "收纳盒") {
+                Text("主动向 AI 发起的解读、提问、分析和计划会收在这里，方便回看、收藏和管理。")
+                    .font(.subheadline)
+                NavigationLink(value: Destination.contents) {
+                    let records = store.aiInboxRecords
+                    VStack(spacing: 16) {
+                        InboxBoxIllustration(hasRecords: !records.isEmpty)
+                            .frame(width: 144, height: 102)
+                            .accessibilityHidden(true)
+                        HStack(spacing: 12) {
+                            Text("\(records.count) 条记录")
+                            Label("\(records.filter(\.isStarred).count) 个收藏", systemImage: "star")
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        .font(.subheadline.weight(.medium))
                     }
-                    ForEach(Array(store.advice.actionAdvice.prefix(2).enumerated()), id: \.offset) { _, action in
-                        Label(action, systemImage: "arrow.right")
-                            .font(.subheadline)
-                    }
-                    Text(store.advice.dataConfidenceNote)
-                        .font(.footnote)
-                        .foregroundStyle(ink.opacity(0.73))
-                    adviceStatus
-                }
-                if let insight = store.advice.mismatchInsight, !insight.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("体感与分数有反差").font(.subheadline.weight(.semibold))
-                        Text(insight).font(.subheadline)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ink.opacity(palette.cardOpacity * 0.6), in: RoundedRectangle(cornerRadius: 12))
-                }
-            }
-
-            Button {
-                decisionFocused = false
-                showingCheck = true
-            } label: {
-                HStack {
-                    Text("我现在怎么样？")
-                    Spacer(minLength: 12)
-                    Image(systemName: "arrow.up.right")
-                }
-                .font(.headline)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .foregroundStyle(.white)
-                .background(Color(red: 0.12, green: 0.20, blue: 0.17), in: RoundedRectangle(cornerRadius: 17))
-            }
-            .buttonStyle(.plain)
-
-            if let date = store.lastReadAt {
-                Label {
-                    Text("上次读取 \(date.formatted(date: .abbreviated, time: .shortened))")
-                } icon: {
-                    Image(systemName: "clock")
-                }
-                .font(.footnote)
-                .foregroundStyle(ink.opacity(0.70))
-            }
-            if store.snapshot.suggestsBreathingCheck && store.lastReadAt != nil && store.snapshot.feeling != .unwell {
-                Text("近期没有 HRV 样本。休息时可用 Apple Watch 的「正念 → 呼吸」补采。")
-                    .font(.footnote)
-                    .foregroundStyle(ink.opacity(0.74))
-            }
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ink.opacity(palette.cardOpacity * 0.45), in: RoundedRectangle(cornerRadius: 26))
-    }
-
-    @ViewBuilder private var adviceStatus: some View {
-        if store.isSelfChecking {
-            ProgressView("正在更新本地结果").font(.footnote)
-        } else {
-            switch store.adviceStatus {
-            case .local(let message):
-                Text(message.map { "本地建议 · \($0)" } ?? "本地建议")
-                    .font(.footnote.weight(.semibold))
-            case .loading:
-                ProgressView("正在获取 DeepSeek 解读").font(.footnote)
-            case .remote:
-                Label("DeepSeek 解读", systemImage: "sparkles").font(.footnote.weight(.semibold))
-            }
-        }
-    }
-
-    private var decisionCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("问一问：")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            if let message = store.decisionUnavailableMessage {
-                Button(action: openSettings) {
-                    Label(message, systemImage: "arrow.up.right")
-                        .labelStyle(.titleAndIcon)
-                        .font(.subheadline)
+                    .padding(.vertical, 38)
+                    .frame(maxWidth: 380)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 28))
+                    .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.primary.opacity(0.10)) }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
-            } else {
-                HStack {
-                    TextField("输入一句安排", text: Binding(get: { question }, set: {
-                        question = String($0.prefix(DecisionPrompt.characterLimit))
-                    }))
-                    .focused($decisionFocused)
-                    .submitLabel(.send)
-                    .onSubmit { sendDecision() }
-                    Button { sendDecision() } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.title2)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                .accessibilityHint("打开收纳内容")
+                .containerRelativeFrame(.vertical) { height, _ in max(246, height * 0.63) }
+            }
+            .refreshable { await store.refreshForeground() }
+            .navigationDestination(for: Destination.self) { _ in InboxContentsView(store: store) }
+        }
+        .onChange(of: path.count, initial: true) { _, depth in isDockHidden.wrappedValue = depth > 0 }
+    }
+}
+
+private struct InboxBoxIllustration: View {
+    let hasRecords: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            context.scaleBy(x: size.width / 144, y: size.height / 102)
+            let green = Color(red: 0.25, green: 0.40, blue: 0.33)
+            let opening = Path { path in
+                path.move(to: CGPoint(x: 12, y: 57))
+                path.addLine(to: CGPoint(x: 31, y: 27))
+                path.addQuadCurve(to: CGPoint(x: 38, y: 23), control: CGPoint(x: 33, y: 23))
+                path.addLine(to: CGPoint(x: 106, y: 23))
+                path.addQuadCurve(to: CGPoint(x: 113, y: 27), control: CGPoint(x: 111, y: 23))
+                path.addLine(to: CGPoint(x: 132, y: 57))
+                path.closeSubpath()
+            }
+            context.fill(opening, with: .color(green.opacity(0.85)))
+            if hasRecords {
+                for offset in [0, 8] {
+                    let paper = CGRect(x: 41 - offset, y: 8 + offset, width: 71, height: 54)
+                    context.fill(Path(roundedRect: paper, cornerRadius: 5), with: .color(.white))
+                    context.stroke(Path(roundedRect: paper, cornerRadius: 5), with: .color(green.opacity(0.32)), lineWidth: 1)
+                    for line in 0..<2 {
+                        let rect = CGRect(x: paper.minX + 10, y: paper.minY + 10 + CGFloat(line * 7),
+                                          width: line == 0 ? 38 : 25, height: 2)
+                        context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(green.opacity(0.32)))
                     }
-                    .buttonStyle(.plain)
-                    .disabled(DecisionPrompt.normalizedQuestion(question).isEmpty)
-                    .accessibilityLabel("发送提问")
                 }
-                .padding(.leading, 12)
-                .background(ink.opacity(palette.cardOpacity * 0.7), in: RoundedRectangle(cornerRadius: 12))
-                decisionReply
+            }
+            let front = Path { path in
+                path.move(to: CGPoint(x: 12, y: 55))
+                path.addLine(to: CGPoint(x: 48, y: 55))
+                path.addQuadCurve(to: CGPoint(x: 60, y: 65), control: CGPoint(x: 51, y: 65))
+                path.addLine(to: CGPoint(x: 84, y: 65))
+                path.addQuadCurve(to: CGPoint(x: 96, y: 55), control: CGPoint(x: 93, y: 65))
+                path.addLine(to: CGPoint(x: 132, y: 55))
+                path.addLine(to: CGPoint(x: 128, y: 85))
+                path.addQuadCurve(to: CGPoint(x: 118, y: 94), control: CGPoint(x: 127, y: 94))
+                path.addLine(to: CGPoint(x: 26, y: 94))
+                path.addQuadCurve(to: CGPoint(x: 16, y: 85), control: CGPoint(x: 17, y: 94))
+                path.closeSubpath()
+            }
+            context.fill(front, with: .linearGradient(Gradient(colors: [green, Color(red: 0.19, green: 0.31, blue: 0.25)]),
+                                                      startPoint: CGPoint(x: 72, y: 55), endPoint: CGPoint(x: 72, y: 94)))
+        }
+    }
+}
+
+private extension AIInboxRecord.Kind {
+    var title: String {
+        switch self {
+        case .interpretation: "状态解读"
+        case .decision: "问一问"
+        case .metricsAnalysis: "数据分析"
+        case .improvementPlan: "改进计划"
+        }
+    }
+}
+
+private struct InboxContentsView: View {
+    let store: AssessmentStore
+    @State private var kind: AIInboxRecord.Kind?
+    @State private var starredOnly = false
+
+    var body: some View {
+        MetricsPage(store: store, title: "收纳内容") {
+            ViewThatFits(in: .horizontal) {
+                HStack { filters }
+                VStack(alignment: .leading) { filters }
+            }
+            let records = store.aiInboxRecords.filter {
+                (kind == nil || $0.kind == kind) && (!starredOnly || $0.isStarred)
+            }
+            if records.isEmpty {
+                ContentUnavailableView(starredOnly ? "还没有收藏的记录" : "暂无记录", systemImage: "tray",
+                                       description: Text("在今日页长按圆环，主动生成的 AI 结果会收在这里。"))
+            } else {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(AIInboxRecord.Kind.allCases, id: \.self) { section in
+                        let group = records.filter { $0.kind == section }
+                        if !group.isEmpty {
+                            Text(section.title).font(.headline).padding(.top, 6).accessibilityAddTraits(.isHeader)
+                            ForEach(group) { record in
+                                InboxRecordRow(record: record,
+                                               star: { store.toggleInboxStar(id: record.id) },
+                                               delete: { store.deleteInboxRecord(id: record.id) })
+                            }
+                        }
+                    }
+                }
             }
         }
-        .padding(16)
+    }
+
+    @ViewBuilder private var filters: some View {
+        Picker("分区", selection: $kind) {
+            Text("全部").tag(nil as AIInboxRecord.Kind?)
+            ForEach(AIInboxRecord.Kind.allCases, id: \.self) { item in
+                Text(item.title).tag(Optional(item))
+            }
+        }
+        .pickerStyle(.menu)
+        Toggle("仅看收藏", isOn: $starredOnly)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct InboxRecordRow: View {
+    let record: AIInboxRecord
+    let star: () -> Void
+    let delete: () -> Void
+    @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var metadata: String {
+        var parts: [String] = []
+        if case .improvementPlan(let plan, let days) = record.payload {
+            parts.append(plan.horizon == .shortTerm ? "短线恢复" : "长线规划")
+            if let days { parts.append("近 \(days) 天") }
+        }
+        if let score = record.scoreAtCreation { parts.append("活力 \(score) 分") }
+        parts.append(record.createdAt.formatted(date: .abbreviated, time: .shortened))
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    HStack(alignment: .center, spacing: 8) {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(record.title).font(.subheadline.weight(.semibold)).lineLimit(expanded ? nil : 2)
+                            Text(metadata).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityValue(expanded ? "已展开" : "已折叠")
+                Button(action: star) {
+                    Image(systemName: record.isStarred ? "star.fill" : "star").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(record.isStarred ? "取消收藏" : "收藏")
+            }
+            if expanded {
+                Divider()
+                InboxPayloadView(payload: record.payload)
+                Button(role: .destructive, action: delete) { Label("删除记录", systemImage: "trash") }
+                    .font(.footnote)
+            }
+        }
+        .buttonStyle(.plain)
+        .metricCard()
+    }
+}
+
+struct InboxPayloadView: View {
+    let payload: AIInboxRecord.Payload
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch payload {
+            case .interpretation(let advice):
+                field("解读", advice.summary)
+                lines("行动建议", advice.actionAdvice)
+                lines("主要依据", advice.keyDrivers)
+                if let insight = advice.mismatchInsight { field("体感与分数", insight) }
+                if let tags = advice.extractedTags { field("自查标签", tags.joined(separator: " · ")) }
+                field("数据可信度", advice.dataConfidenceNote)
+                field("提醒", cautionTitle(advice.cautionLevel))
+            case .decision(let question, let advice):
+                field("提问", question)
+                field("判断", advice.verdict.title)
+                field("原因", advice.reason)
+                field("建议", advice.suggestion)
+                field("提醒", cautionTitle(advice.cautionLevel))
+            case .metricsAnalysis(let result):
+                field("总体概览", result.overview)
+                field("表现较好的维度", result.strengths)
+                field("需要关注的信号", result.signalsToWatch)
+                field("数据完整度", result.completenessNote)
+            case .improvementPlan(let plan, _):
+                Text(plan.headline).font(.headline)
+                field("当前依据", plan.diagnosis)
+                lines("行动步骤", plan.actionSteps)
+                field("观察重点", plan.focusNote)
+                field("数据可信度", plan.confidenceNote)
+                field("提醒", cautionTitle(plan.cautionLevel))
+            }
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ink.opacity(palette.cardOpacity * 0.55), in: RoundedRectangle(cornerRadius: 20))
     }
 
-    @ViewBuilder private var decisionReply: some View {
-        switch store.decisionState {
-        case .idle:
-            EmptyView()
-        case .loading(let question):
-            VStack(alignment: .leading, spacing: 8) {
-                Text(question).font(.subheadline)
-                HStack {
-                    ProgressView("正在判断这个安排…").font(.footnote)
-                    Spacer()
-                    Button("取消") { store.clearDecision() }.font(.footnote)
-                }
-            }
-        case .loaded(let question, let advice):
-            VStack(alignment: .leading, spacing: 8) {
-                Text(question).font(.subheadline)
-                HStack {
-                    Text(decisionTitle(advice.verdict))
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(ink.opacity(palette.cardOpacity), in: Capsule())
-                    Spacer()
-                    Button("收起") { store.clearDecision() }.font(.footnote)
-                }
-                Text(advice.reason).font(.subheadline)
-                Text(advice.suggestion).font(.subheadline.weight(.medium))
-            }
-        case .failed(let message):
-            HStack {
-                Text(message).font(.footnote)
-                Spacer()
-                Button("收起") { store.clearDecision() }.font(.footnote)
-            }
+    private func field(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(value).font(.subheadline)
         }
     }
 
-    private func decisionTitle(_ verdict: DecisionVerdict) -> String {
-        switch verdict {
+    @ViewBuilder private func lines(_ title: String, _ items: [String]) -> some View {
+        if !items.isEmpty {
+            field(title, items.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+        }
+    }
+
+    private func cautionTitle(_ level: CautionLevel) -> String {
+        switch level {
+        case .normal: "按平常节奏"
+        case .paceDown: "放缓节奏"
+        case .restNow: "先休息"
+        case .safetyAlert: "安全提示"
+        }
+    }
+}
+
+extension DecisionVerdict {
+    var title: String {
+        switch self {
         case .go: "放行"
         case .modify: "建议降强度"
         case .skip: "建议跳过"
         }
-    }
-
-    private func sendDecision() {
-        guard !DecisionPrompt.normalizedQuestion(question).isEmpty else { return }
-        decisionFocused = false
-        store.askDecision(question)
     }
 }

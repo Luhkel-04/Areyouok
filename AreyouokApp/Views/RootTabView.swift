@@ -20,7 +20,7 @@ struct RootTabView: View {
             switch self {
             case .today: "今日"
             case .metrics: "数据"
-            case .advisor: "建议与自查"
+            case .advisor: "收纳盒"
             case .history: "趋势"
             case .settings: "设置"
             }
@@ -30,7 +30,7 @@ struct RootTabView: View {
             switch self {
             case .today: selected ? "sun.max.fill" : "sun.max"
             case .metrics: "chart.xyaxis.line"
-            case .advisor: selected ? "bubble.left.and.text.bubble.right.fill" : "bubble.left.and.text.bubble.right"
+            case .advisor: selected ? "tray.full.fill" : "tray.full"
             case .history: "waveform.path.ecg"
             case .settings: "slider.horizontal.3"
             }
@@ -39,11 +39,13 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            page(.today) { DashboardView(store: store) }
+            page(.today) { DashboardView(store: store, openSettings: { select(.settings) }) }
             MetricsNavigationView(store: store)
                 .environment(\.isDockHidden, dockVisibility(for: .metrics))
                 .tag(Page.metrics)
-            page(.advisor) { AdvisorView(store: store, openSettings: { select(.settings) }) }
+            AdvisorView(store: store)
+                .environment(\.isDockHidden, dockVisibility(for: .advisor))
+                .tag(Page.advisor)
             page(.history) { HistoryView(store: store) }
             page(.settings) { SettingsView(store: store) }
         }

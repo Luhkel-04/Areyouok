@@ -138,6 +138,7 @@ struct AssessmentHistory: Codable {
     var lastRequestReference: AdviceReference?
     var lastMorningAt: Date?
     var lastMorningSample: Date?
+    var aiInbox: [AIInboxRecord]?
     var trendReviews: [Int: CachedTrendReview]?
     var currentCheck: SyncedSelfCheck?
     var latestQuickCheck: QuickCheckSummary?

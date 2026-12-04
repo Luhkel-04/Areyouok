@@ -14,7 +14,8 @@ AreyouokApp/                 iOS 17+ SwiftUI 入口、HealthKit 能力和后台�
     ├── DashboardView.swift  今日评分、训练负荷与依据、共享动态背景及安全提示
     ├── MetricsOverviewView.swift  数据导航栈、三维概览与板块详情
     ├── MetricCurveView.swift      单项历史曲线、基线与周期统计
-    ├── AdvisorView.swift    建议与自查、手动提问
+    ├── AIAssistantOverlayView.swift  今日圆环长按打开的四项 AI 功能与自查表单入口
+    ├── AdvisorView.swift    收纳盒入口、内容导航、结构化结果与收藏管理
     ├── SelfCheckView.swift  即时自查表单
     ├── HistoryView.swift    趋势与自查记录
     └── SettingsView.swift   设置
@@ -34,7 +35,7 @@ Packages/AreyouokCore/
 │   ├── Scoring/             HeartbeatRMSSD、Freshness、LocalVitalityEngine、WorkoutLoadEngine、VitalitySnapshot
 │   ├── Sync/                配对同步载荷、事件排序与脱敏历史
 │   ├── Safety/              SafetyGuardrail
-│   ├── Advice/              LocalAdvisor、AdvisorSummary、AdvisorService、DecisionAdvisor、TrendAdvisor、历史记录模型
+│   ├── Advice/              LocalAdvisor、AdvisorSummary、AdvisorService、DecisionAdvisor、TrendAdvisor、MetricsAnalysisAdvisor、ImprovementPlanAdvisor、AIInboxRecord 与历史记录模型
 │   └── Color/               OKLCHColorInterpolator、SRGBColor
 └── Tests/AreyouokCoreTests/  固定输入、引擎与服务测试、XCTest 性能测量
 ```
@@ -58,19 +59,21 @@ Packages/AreyouokCore/
 1. `HealthKitDataSource` 请求只读权限，可用出生日期当场计算年龄段和是否满 65 岁，并读取生理性别。睡眠先合并区间，选择分期覆盖最长的来源，再选每个醒来日的主要睡眠。一般夜间读数按实际睡着区间分类，明确的觉醒间隙排除。缺该夜睡眠资料时按常规入睡至起床时间估算，未配置时使用本地 00:00–06:00。睡眠腕温保留其系统指标语义。HRV 使用主要睡眠的起止时间并扣除明确觉醒段，分期间未标注的间隙也可覆盖读数。iOS 27 起读取原生 RMSSD，已有用户可在设置中补请求读取权限。原生已覆盖的五分钟窗口优先，未覆盖的窗口可从 `HKHeartbeatSeriesQueryDescriptor` 返回的逐跳记录补充。Core 的 `HeartbeatRMSSD` 仅使用连续有效的相邻 RR 差分，以五分钟为单位合并平方和。全夜无可用 RMSSD 时采用夜间 SDNN。
 2. `AssessmentStore` 在本机保存年龄段和生理性别的手动覆盖及可选作息。选择跟随苹果健康时，每次健康刷新解析可用档案，缺失项使用中性值。更改档案时立即重算基线、分数和本地建议。作息更改会重新分类内存中的健康样本，并发起本地补读以更新逐跳 RMSSD。出生日期和精确年龄不落盘，档案、作息、基线真实中位数和漂移标记不进入 `AdvisorSummary`。单项失败会出现在 HealthKit 诊断中。锁屏保护期间保留内存中的样本，解锁或回前台补读。前台每分钟重算已读样本的新鲜度。
 3. `HKObserverQuery` 和系统调度的 `BGAppRefreshTask` 都只刷新本地结果。前台 04:00–12:00 读到更新的夜间样本时，可每天请求一次晨间解读。其他前台自动请求要求距上次至少 60 分钟，且达到总分 8 分、日内子分 12 分、日内权重 10 个百分点、夜间门控切换或同一有效指标变化 1 个尺度中的一项。首次比较或从 ADR-015 迁移时记录新快照作为比较起点。用户主动自查可立即请求。
-4. DeepSeek 请求需要相应的发送授权，以及当前 HTTPS 地址对应的 API Key。Keychain 使用仅本机、解锁后可读的条目，按补全后的请求地址存取。解读、决策和复盘共用 `DeepSeekDirectProvider` 的请求通道，使用 `json_object` 响应格式、12 秒超时并拒绝重定向。解读异常时由本地建议接续，决策和复盘在各自的卡片内提示。
+4. DeepSeek 请求需要相应的发送授权，以及当前 HTTPS 地址对应的 API Key。Keychain 使用仅本机、解锁后可读的条目，按补全后的请求地址存取。解读、决策、复盘、三维分析和改进计划共用 `DeepSeekDirectProvider` 的请求通道，使用 `json_object` 响应格式、12 秒超时并拒绝重定向。解读异常时由本地建议接续，其他手动请求在各自的卡片内提示失败原因。
 5. 选择明显不适时，`AssessmentStore` 立即应用护栏并取消正在排队或等待的自查解读。异步回复同时校验请求身份、当前场景与体感，以及评分依据是否仍匹配。切换数据源、撤销授权或更改服务设置也会使旧回复失效。
 6. `AssessmentHistoryStore` 保存最近 14 天每天最新的有效分数、最近 90 天的自查记录、AI 节流状态，以及按 7 天和 14 天分别存放的最新复盘结果。旧记录按原分数读取。`assessment-history.json` 保存在应用容器中，采用设备锁屏保护并排除在系统备份之外。模拟数据留在内存中，复用本地评分与界面流程。
 
 ## 4. iPhone 页面与 AI 授权
 
-1. `RootTabView` 把同一个 `AssessmentStore` 传给今日、数据、建议、趋势和设置。五页各有独立的 `NavigationStack`，底部悬浮 Dock 按此顺序切换。`DashboardView` 用圆环展示总分，在评分依据中列出三维子分与权重，并按需显示健康权限提示。`AdvisorView` 展示本地建议或 DeepSeek 解读、体感反差、上次读取时间及 HRV 补采提示，通过 `.sheet` 打开 `SelfCheckView`。今日、数据概览与建议页共用 `VitalityBackground` 与 `SafetyAlertView`，下拉时调用 `refreshForeground()`。明显不适时，三页优先展示护栏，建议页隐藏解读和提问，保留自查入口。悬浮 Dock 为滚动内容预留底部空间，通过环境中的 `isDockHidden` 在提问或设置输入框聚焦时收起。
+1. `RootTabView` 把同一个 `AssessmentStore` 传给今日、数据、收纳盒、趋势和设置，每页各有独立的导航栈。今日、数据和收纳盒共用 `VitalityBackground` 与 `SafetyAlertView`。今日的 220 pt 圆环支持长按 0.45 秒和 VoiceOver 操作，外周光点由 `TimelineView` 与 `Canvas` 绘制。减少动态效果时使用静态光点。圆环打开居中的 `AIAssistantOverlayView`，通过当前 Tab 的 `isDockHidden` 收起 Dock。助手显示解读、体感反差、上次读取时间及 HRV 提示，通过 sheet 打开自查，缺少授权或 Key 时可切到设置。明显不适时弹窗显示固定提示，仅提供自查入口。
 2. `AdvisorSettings` 在本机分别保存健康摘要与用户输入授权，旧记录缺少 `allowsSendingUserInput` 时按关闭读取。设置页在健康摘要关闭时禁用用户输入开关。决策提问、随口记短语和本次自查的自定义活动名称需要两项授权，趋势复盘只需要健康摘要授权。任一授权的保存值发生变化，`AssessmentStore` 会取消当前 AI 任务并使该请求的旧回复失效。
 3. Core 的 `DailyAssessment` 和 `SelfCheckRecord` 可选保存各维度子分及 `scoringModel`。每日记录同时保存夜间门控，自查可保存随口记原文、标签及 `other` 场景的活动名称。旧 JSON 保留原分、晨间底盘和日内修正，自查刷新和标签回写使用同一个记录 ID。
 4. `AdvisorService` 在健康摘要获准且通过明显不适护栏后，按用户输入授权向 `AdvisorSummary` 交付本次自查的活动名称和随口记。活动名称去除首尾空白并限制为 20 字。随口记从前 100 字识别白名单短语。Prompt 将两项数据分别定界。分数与体感有反差时，可随健康摘要发送近 7 个本地日的最多 14 条摘要，内容限于相对天数、场景类别、体感、分数与白名单标签。未填体感时保持可用维度选择流程。
-5. 建议页「问一问」接受用户手动输入的一句安排。当提问不可用时，可从卡片切换到设置页。`DecisionService` 检查护栏、可用分数和双授权，发送当前摘要与独立定界的问题，接收 `DecisionAdvice`。决策摘要只使用当前健康快照与场景类别。iPhone 通过独立任务和请求 ID 管理单轮回复，使用当前评分依据复核异步结果。提问与回复仅保存在本次界面状态中。
+5. 助手的「问一问」接受用户手动输入的一句安排。当提问不可用时，可从卡片切换到设置页。`DecisionService` 检查护栏、可用分数和双授权，发送当前摘要与独立定界的问题，接收 `DecisionAdvice`。决策摘要只使用当前健康快照与场景类别。iPhone 通过独立任务和请求 ID 管理单轮回复，使用当前评分依据复核异步结果。成功后将问题与回复一并写入本机收纳盒。
 6. 「数据」由 `MetricsNavigationView` 管理独立路径。概览展示三维子分与摘要，板块详情列出 6 项夜间体征、2 项睡眠指标和 3 项日内指标。路径深度通过各 Tab 独立的 `isDockHidden` 绑定收起 Dock，系统返回和边缘右滑逐级出栈。单项曲线使用 Swift Charts，缺测时段留空，HRV 来源切换时分段。参考线取同一指标、同一昼夜的个人历史中位数。
 7. `AssessmentStore.loadCurveSeries` 在打开单项或切换粒度时调用数据源。动态能量由 HealthKit 统计集合按小时或自然日求和。生理指标按需分批读取该项及所需睡眠资料，先压缩为小时或参考日，再由 Core 的 `MetricSeriesAggregator` 合成周、月。曲线缓存限于内存，前台刷新、重新授权、更改档案及本地健康读取更新时失效。聚合和 HRV 回退见 ADR-034。
+8. `MetricsAnalysisService` 返回总体概览、优势、关注信号和数据完整度。`ImprovementPlanService` 按短线或长线收取同一份 `AdvisorSummary.withoutUserContext()`。长线额外使用所选 7 或 14 天的 `TrendReviewWindow.summary(checks:)`。有效记录不足 3 天时，模型仅能选择和排列本机限定的恢复步骤，本机说明记录覆盖。两项服务在发送前校验健康授权、分数和体感，解析时再次检查安全。Store 按功能与周期跟踪任务、请求 ID、输入快照和结果。
+9. `AdvisorView` 首页显示记录总数与收藏数，推入内容页时以路径深度收起 Dock。内容按四个分区筛选，默认逐条折叠，支持收藏与删除。五类主动结果使用带类型的 `AIInboxRecord.Payload` 保存。自查只在带记录 ID 的请求取得有效远端解读时入盒，其余手动服务在通过异步复核后入盒。自动解读与跨天复盘沿用各自原有存储路径。真实记录位于受完整文件保护、排除备份的 `AssessmentHistory.aiInbox`，旧文件缺少该可选字段时按空盒读取。模拟模式使用独立的内存历史，维持仅本机预览。
 
 授权后的健康摘要可携带残余负荷等级、与个人参考的比值、距最近运动的分钟数、今日显式训练次数及基线是否建立中。最近活动依据来自活动圆环时传来源枚举，来自已有训练时传粗粒度类别。动态能量、基础代谢、身高、体重、绝对时间、运动名称、路线和设备信息留在本机。运动负荷参与本地建议，明显不适仍直接触发安全提示。
 

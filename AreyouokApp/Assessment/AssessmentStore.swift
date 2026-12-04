@@ -21,6 +21,14 @@ final class AssessmentStore {
         case failed(String)
     }
 
+    enum AssistantRequest: Hashable {
+        case metricsAnalysis, shortTerm, longTerm(days: Int)
+    }
+
+    enum AssistantState {
+        case idle, loading, loaded(AIInboxRecord.Payload), failed(String)
+    }
+
     enum TrendReviewStatus {
         case idle, loading, failed(String)
     }
@@ -64,6 +72,9 @@ final class AssessmentStore {
     private var cloudAdvice: VitalityAdvice?
     private var history = AssessmentHistory()
     private var mockHistory = AssessmentHistory()
+    private var assistantStates: [AssistantRequest: AssistantState] = [:]
+    @ObservationIgnored private var assistantTasks: [AssistantRequest: (id: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var assistantSnapshots: [AssistantRequest: VitalitySnapshot] = [:]
     private var trendReviewStatuses: [Int: TrendReviewStatus] = [:]
 
     private struct CurveKey: Hashable {
@@ -421,6 +432,7 @@ final class AssessmentStore {
         cancelAdvice()
         clearDecision()
         cancelTrendReviews()
+        cancelAssistantRequests()
         mockProfile = profile
         defaults.set(profile?.rawValue, forKey: "mockProfile")
         mockHistory = AssessmentHistory()
@@ -457,6 +469,7 @@ final class AssessmentStore {
         cancelSelfCheck()
         cancelAdvice()
         clearDecision()
+        cancelAssistantRequests()
         baselineDay = nil
         updateAssessment(at: now, calendar: calendar)
         updateTrend(at: now, calendar: calendar)
@@ -546,6 +559,8 @@ final class AssessmentStore {
         let encoded = try JSONEncoder().encode(updated)
         if !key.isEmpty { try AdvisorKeychain.save(key, for: endpoint) }
         if updated != settings || !key.isEmpty {
+            cancelSelfCheck()
+            cancelAssistantRequests()
             cancelAdvice()
             cancelTrendReviews()
         }
@@ -559,6 +574,7 @@ final class AssessmentStore {
     func removeKey(for baseURL: String) throws {
         let endpoint = try AdvisorSettings.endpoint(for: baseURL)
         try AdvisorKeychain.remove(for: endpoint)
+        cancelAssistantRequests()
         cancelTrendReviews()
         if endpoint == (try? AdvisorSettings.endpoint(for: settings.baseURL)) { cancelAdvice() }
         clearDecision()
@@ -609,6 +625,7 @@ final class AssessmentStore {
             switch result {
             case .success(let advice):
                 decisionState = .loaded(question: question, advice: advice)
+                addInboxRecord(.init(scoreAtCreation: input.score, payload: .decision(question: question, advice: advice)))
             case .failure(let error):
                 decisionState = .failed((error as? DecisionError)?.localizedDescription ?? requestMessage(for: error))
             }
@@ -621,6 +638,130 @@ final class AssessmentStore {
         decisionID = UUID()
         decisionSnapshot = nil
         decisionState = .idle
+    }
+
+    var aiInboxRecords: [AIInboxRecord] {
+        (mockProfile == nil ? history.aiInbox : mockHistory.aiInbox) ?? []
+    }
+
+    func toggleInboxStar(id: UUID) {
+        editInbox { records in
+            if let index = records.firstIndex(where: { $0.id == id }) {
+                records[index].isStarred.toggle()
+            }
+        }
+    }
+
+    func deleteInboxRecord(id: UUID) {
+        editInbox { $0.removeAll { $0.id == id } }
+    }
+
+    private func addInboxRecord(_ record: AIInboxRecord) {
+        editInbox { records in
+            guard !records.contains(where: { $0.id == record.id }) else { return }
+            records.insert(record, at: 0)
+        }
+    }
+
+    private func editInbox(_ edit: (inout [AIInboxRecord]) -> Void) {
+        if mockProfile == nil { loadHistoryIfNeeded() }
+        var records = aiInboxRecords
+        edit(&records)
+        if mockProfile == nil {
+            history.aiInbox = records
+            saveHistory(at: Date(), publish: false)
+        } else {
+            mockHistory.aiInbox = records
+        }
+    }
+
+    var assistantUnavailableMessage: String? {
+        if mockProfile != nil { return "请前往设置关闭模拟数据。" }
+        if !settings.allowsSending { return MetricsAnalysisError.consentRequired.errorDescription }
+        if !hasAdvisorKey { return "请前往设置填写 API Key。" }
+        return nil
+    }
+
+    var metricsAnalysisState: AssistantState { assistantStates[.metricsAnalysis] ?? .idle }
+
+    func improvementPlanState(for request: AssistantRequest) -> AssistantState {
+        assistantStates[request] ?? .idle
+    }
+
+    func generate(_ request: AssistantRequest) {
+        guard assistantTasks[request] == nil, assistantUnavailableMessage == nil, snapshot.score != nil,
+              SafetyGuardrail.alert(for: snapshot.feeling) == nil,
+              UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable else { return }
+
+        let provider: DeepSeekDirectProvider
+        do {
+            guard let configured = try settings.provider() else {
+                refreshAdvisorKeyStatus()
+                return
+            }
+            provider = configured
+        } catch {
+            assistantStates[request] = .failed(error.localizedDescription)
+            return
+        }
+
+        let trend: TrendSummary?
+        if case .longTerm(let days) = request {
+            loadHistoryIfNeeded()
+            trend = trendWindow(days: days).summary(checks: selfChecks)
+        } else { trend = nil }
+
+        let id = UUID()
+        let input = snapshot
+        let consent = AdvisorConsent(granted: settings.allowsSending)
+        assistantSnapshots[request] = input
+        assistantStates[request] = .loading
+        let task = Task { [weak self] in
+            let result: Result<AIInboxRecord.Payload, Error>
+            do {
+                switch request {
+                case .metricsAnalysis:
+                    let analysis = try await MetricsAnalysisService.evaluate(input, provider: provider, consent: consent)
+                    result = .success(.metricsAnalysis(result: analysis))
+                case .shortTerm, .longTerm:
+                    let horizon: ImprovementPlanHorizon = request == .shortTerm ? .shortTerm : .longTerm
+                    let plan = try await ImprovementPlanService.evaluate(input, horizon: horizon, trend: trend,
+                                                                         provider: provider, consent: consent)
+                    result = .success(.improvementPlan(plan: plan, windowDays: trend?.windowDays))
+                }
+            } catch {
+                result = .failure(error)
+            }
+            guard let self, assistantTasks[request]?.id == id, !Task.isCancelled else { return }
+            assistantTasks[request] = nil
+            guard assistantUnavailableMessage == nil, canApplyDecision(from: input, to: snapshot),
+                  UIApplication.shared.isProtectedDataAvailable else {
+                cancel(request)
+                return
+            }
+            switch result {
+            case .success(let payload):
+                assistantStates[request] = .loaded(payload)
+                addInboxRecord(.init(scoreAtCreation: input.score, payload: payload))
+            case .failure(let error):
+                assistantStates[request] = .failed((error as? MetricsAnalysisError)?.localizedDescription
+                    ?? (error as? ImprovementPlanError)?.localizedDescription ?? requestMessage(for: error))
+            }
+        }
+        assistantTasks[request] = (id, task)
+    }
+
+    func cancel(_ request: AssistantRequest) {
+        assistantTasks.removeValue(forKey: request)?.task.cancel()
+        assistantStates[request] = nil
+        assistantSnapshots[request] = nil
+    }
+
+    private func cancelAssistantRequests() {
+        for request in assistantTasks.values { request.task.cancel() }
+        assistantTasks.removeAll()
+        assistantStates.removeAll()
+        assistantSnapshots.removeAll()
     }
 
     func generateTrendReview(days: Int) {
@@ -685,6 +826,8 @@ final class AssessmentStore {
     private func refreshAdvisorKeyStatus() {
         let endpoint = try? AdvisorSettings.endpoint(for: settings.baseURL)
         hasAdvisorKey = endpoint.flatMap { try? AdvisorKeychain.read(for: $0) } != nil
+        if !hasAdvisorKey, !assistantStates.isEmpty { cancelAssistantRequests() }
+        if !hasAdvisorKey, advisedSnapshot != nil { cancelAdvice() }
         if !hasAdvisorKey, decisionSnapshot != nil { clearDecision() }
         if !hasAdvisorKey, !trendReviewTasks.isEmpty { cancelTrendReviews() }
     }
@@ -729,6 +872,7 @@ final class AssessmentStore {
             }
             guard UIApplication.shared.isProtectedDataAvailable else {
                 healthStatus = .protectedData
+                cancelAssistantRequests()
                 clearDecision()
                 cancelTrendReviews()
                 updateAssessment(at: now, calendar: calendar)
@@ -807,6 +951,9 @@ final class AssessmentStore {
             ? SyncedAssessment(updated, checkID: check?.stamp.eventID, quickCheckID: history.quickCheckStamp?.eventID)
             : nil
         if let advisedSnapshot, !canApplyAdvice(from: advisedSnapshot, to: updated) { cancelAdvice() }
+        for (request, input) in assistantSnapshots where !canApplyDecision(from: input, to: updated) {
+            cancel(request)
+        }
         if let decisionSnapshot, !canApplyDecision(from: decisionSnapshot, to: updated) { clearDecision() }
         publishPhoneState()
     }
@@ -909,6 +1056,9 @@ final class AssessmentStore {
                 if let recordID, let tags = result.advice.extractedTags {
                     updateSelfCheck(id: recordID) { $0.tags = tags }
                 }
+                if let recordID {
+                    addInboxRecord(.init(id: recordID, scoreAtCreation: input.score, payload: .interpretation(advice: result.advice)))
+                }
                 cloudAdvice = result.advice
                 // Free-form activity names can appear verbatim in a provider headline.
                 if customContext == nil && userNote == nil {
@@ -1008,6 +1158,11 @@ final class AssessmentStore {
                 healthProfile = profile.profile
                 userProfile = profilePreferences.profile(using: healthProfile)
                 baselineDay = nil
+            }
+            // A successful manual reply can arrive before a protected file becomes readable.
+            if let pending = history.aiInbox {
+                let savedIDs = Set((saved.aiInbox ?? []).map(\.id))
+                saved.aiInbox = pending.filter { !savedIDs.contains($0.id) } + (saved.aiInbox ?? [])
             }
             for day in history.daily { saved.recordDaily(day, calendar: .current) }
             history = saved

@@ -1,0 +1,73 @@
+import Foundation
+
+public struct MetricsAnalysisResult: Codable, Equatable, Sendable {
+    public let overview: String
+    public let strengths: String
+    public let signalsToWatch: String
+    public let completenessNote: String
+}
+
+public enum MetricsAnalysisPrompt {
+    public static func build(_ summary: AdvisorSummary) throws -> String {
+        let data = try JSONEncoder().encode(summary.withoutUserContext())
+        return """
+        用简短中文整体解读夜间生命体征、睡眠恢复、日内状态及近期运动残余负荷。保留本地分数。
+        subscores 以 75 为稳态，effectiveWeights 是实际权重。结合相对偏离、数据距今分钟数和基线建立状态解释。
+        workoutLoad.relativeRatio 大于 1 表示残余负荷超出参考。nightGateActive 只是评分规则，不能诊断疾病。
+        只讨论有依据的维度；缺项、旧读数、低置信度或缺少可确认的优势时如实说明。勿建议高强度运动。
+        \(SafetyGuardrail.disclaimer)
+        只返回 JSON 对象，四项均为非空字符串：
+        {"overview":"总体概览","strengths":"表现较好的维度及依据","signalsToWatch":"需要关注的信号","completenessNote":"覆盖、时效与局限"}
+        \(String(decoding: data, as: UTF8.self))
+        """
+    }
+}
+
+public protocol MetricsAnalysisProvider: Sendable {
+    func metricsResponse(for summary: AdvisorSummary) async throws -> String
+}
+
+public enum MetricsAnalysisError: LocalizedError, Equatable {
+    case safetyAlert, missingScore, consentRequired, invalidResponse
+
+    public var errorDescription: String? {
+        switch self {
+        case .safetyAlert: SafetyGuardrail.alert(for: .unwell)?.headline
+        case .missingScore: "目前没有足够数据来分析。"
+        case .consentRequired: "请在「设置」中开启「允许发送健康摘要」。"
+        case .invalidResponse: "DeepSeek 返回的分析格式有误，请重试。"
+        }
+    }
+}
+
+public enum MetricsAnalysisService {
+    public static func evaluate(_ snapshot: VitalitySnapshot, provider: any MetricsAnalysisProvider,
+                                consent: any HealthDataPrivacyConsentManager) async throws -> MetricsAnalysisResult {
+        try validate(snapshot)
+        guard await consent.allowsSendingHealthSummary() else { throw MetricsAnalysisError.consentRequired }
+        try Task.checkCancellation()
+        let reply = try await provider.metricsResponse(for: AdvisorSummary(snapshot).withoutUserContext())
+        try Task.checkCancellation()
+        return try resolve(reply, for: snapshot)
+    }
+
+    public static func resolve(_ reply: String, for snapshot: VitalitySnapshot) throws -> MetricsAnalysisResult {
+        try validate(snapshot)
+        guard let result = try? JSONDecoder().decode(MetricsAnalysisResult.self, from: advisorJSONData(reply)) else {
+            throw MetricsAnalysisError.invalidResponse
+        }
+        let overview = result.overview.trimmingCharacters(in: .whitespacesAndNewlines)
+        let strengths = result.strengths.trimmingCharacters(in: .whitespacesAndNewlines)
+        let signals = result.signalsToWatch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let completeness = result.completenessNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !overview.isEmpty, !strengths.isEmpty, !signals.isEmpty, !completeness.isEmpty else {
+            throw MetricsAnalysisError.invalidResponse
+        }
+        return .init(overview: overview, strengths: strengths, signalsToWatch: signals, completenessNote: completeness)
+    }
+
+    private static func validate(_ snapshot: VitalitySnapshot) throws {
+        guard SafetyGuardrail.alert(for: snapshot.feeling) == nil else { throw MetricsAnalysisError.safetyAlert }
+        guard snapshot.score != nil else { throw MetricsAnalysisError.missingScore }
+    }
+}

@@ -27,6 +27,12 @@ private extension WorkoutCategory {
 
 struct DashboardView: View {
     let store: AssessmentStore
+    let openSettings: () -> Void
+    @Environment(\.isDockHidden) private var isDockHidden
+    @State private var showingAssistant = false
+    @State private var chargeStarted: Date?
+    @State private var assistantActivations = 0
+    @AccessibilityFocusState private var ringFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var palette: SRGBColor { OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0)) }
@@ -82,6 +88,19 @@ struct DashboardView: View {
             VitalityBackground(palette: palette)
                 .ignoresSafeArea()
         }
+        .accessibilityHidden(showingAssistant)
+        .allowsHitTesting(!showingAssistant)
+        .overlay {
+            if showingAssistant {
+                AIAssistantOverlayView(store: store, close: closeAssistant) {
+                    closeAssistant()
+                    openSettings()
+                }
+                .transition(.opacity)
+            }
+        }
+        .toolbar(showingAssistant ? .hidden : .visible, for: .navigationBar)
+        .sensoryFeedback(.impact(weight: .light), trigger: assistantActivations)
         .foregroundStyle(ink)
         .refreshable { await store.refreshForeground() }
         .scrollDismissesKeyboard(.interactively)
@@ -96,7 +115,7 @@ struct DashboardView: View {
         let progress = CGFloat(min(100, max(0, score ?? 0))) / 100
         let accent = OKLCHColorInterpolator.accentColor(for: Double(score ?? 0))
         let ringColor = Color(red: accent.red, green: accent.green, blue: accent.blue)
-        let stroke = StrokeStyle(lineWidth: 14, lineCap: .round)
+        let stroke = StrokeStyle(lineWidth: 16, lineCap: .round)
 
         return VStack(spacing: 14) {
             ZStack {
@@ -112,7 +131,7 @@ struct DashboardView: View {
 
                 if let score {
                     Text(score, format: .number)
-                        .font(.system(size: 76, weight: .light, design: .serif))
+                        .font(.system(size: 88, weight: .light, design: .serif))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .accessibilityLabel("活力分 \(score)")
@@ -125,16 +144,49 @@ struct DashboardView: View {
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 184)
+            .frame(maxWidth: 220)
+            .overlay {
+                OrbitParticles(color: ringColor, chargeStarted: chargeStarted, paused: showingAssistant)
+                    .padding(-22)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .scaleEffect(!reduceMotion && chargeStarted != nil ? 0.97 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: chargeStarted != nil)
+            .contentShape(Circle())
+            .onLongPressGesture(minimumDuration: 0.45, perform: openAssistant) { pressing in
+                chargeStarted = pressing ? Date() : nil
+            }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: score)
 
             if store.snapshot.feeling != .unwell, let level = store.snapshot.level {
                 Text(level.title).font(.headline)
             }
+            Text("长按圆环唤醒 AI 助手")
+                .font(.footnote)
+                .foregroundStyle(ink.opacity(0.70))
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, 20)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityFocused($ringFocused)
+        .accessibilityAction { openAssistant() }
+        .accessibilityAction(named: "打开 AI 助手") { openAssistant() }
+    }
+
+    private func openAssistant() {
+        guard !showingAssistant else { return }
+        chargeStarted = nil
+        assistantActivations += 1
+        isDockHidden.wrappedValue = true
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showingAssistant = true }
+    }
+
+    private func closeAssistant() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { showingAssistant = false }
+        isDockHidden.wrappedValue = false
+        ringFocused = true
     }
 
     private var workoutLoadCard: some View {
@@ -435,6 +487,33 @@ extension Metric {
         case .oxygenPercent: "%"
         case .wristTemperature: "°C"
         case .hrvSDNN, .hrvRMSSD: "毫秒"
+        }
+    }
+}
+
+private struct OrbitParticles: View {
+    let color: Color
+    let chargeStarted: Date?
+    let paused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion || paused)) { timeline in
+            Canvas { context, size in
+                let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                let charge = reduceMotion ? 0 : chargeStarted.map { min(1, max(0, timeline.date.timeIntervalSince($0) / 0.45)) } ?? 0
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                for index in 0..<12 {
+                    let phase = Double(index) * 2.39996 + time * (index.isMultiple(of: 2) ? 0.13 : 0.09)
+                    let offset = 4 * sin(phase + Double(index))
+                    let radius = min(size.width, size.height) / 2 - 6 + offset - charge * 6
+                    let point = CGPoint(x: center.x + cos(phase) * radius, y: center.y + sin(phase) * radius)
+                    let dot = CGFloat(index.isMultiple(of: 3) ? 2.1 : 1.3)
+                    let bounds = CGRect(x: point.x - dot, y: point.y - dot, width: dot * 2, height: dot * 2)
+                    context.fill(Path(ellipseIn: bounds.insetBy(dx: -1.6, dy: -1.6)), with: .color(color.opacity(0.06)))
+                    context.fill(Path(ellipseIn: bounds), with: .color(color.opacity(0.30 + 0.20 * charge)))
+                }
+            }
         }
     }
 }

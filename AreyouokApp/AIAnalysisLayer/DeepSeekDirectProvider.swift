@@ -1,7 +1,8 @@
 import Foundation
 import AreyouokCore
 
-struct DeepSeekDirectProvider: VitalityAdvisorProvider, DecisionAdvisorProvider, TrendAdvisorProvider {
+struct DeepSeekDirectProvider: VitalityAdvisorProvider, DecisionAdvisorProvider, TrendAdvisorProvider,
+                               MetricsAnalysisProvider, ImprovementPlanProvider {
     let endpoint: URL
     let model: String
     let apiKey: String
@@ -16,6 +17,14 @@ struct DeepSeekDirectProvider: VitalityAdvisorProvider, DecisionAdvisorProvider,
 
     func response(for summary: TrendSummary) async throws -> String {
         try await send(prompt: TrendPrompt.build(summary), maxTokens: 768)
+    }
+
+    func metricsResponse(for summary: AdvisorSummary) async throws -> String {
+        try await send(prompt: MetricsAnalysisPrompt.build(summary), maxTokens: 768)
+    }
+
+    func planResponse(for summary: AdvisorSummary, horizon: ImprovementPlanHorizon, trend: TrendSummary?) async throws -> String {
+        try await send(prompt: ImprovementPlanPrompt.build(summary: summary, horizon: horizon, trend: trend), maxTokens: 1024)
     }
 
     private func send(prompt: String, maxTokens: Int) async throws -> String {
