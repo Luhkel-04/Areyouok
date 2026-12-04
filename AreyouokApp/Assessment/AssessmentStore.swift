@@ -66,6 +66,13 @@ final class AssessmentStore {
     private var mockHistory = AssessmentHistory()
     private var trendReviewStatuses: [Int: TrendReviewStatus] = [:]
 
+    private struct CurveKey: Hashable {
+        let item: MetricCurveItem
+        let granularity: MetricCurveGranularity
+    }
+
+    private(set) var curveRevision = UUID()
+    @ObservationIgnored private var curves: [CurveKey: (bucket: Date, calendar: Calendar, points: [MetricSeriesPoint])] = [:]
     @ObservationIgnored private let health = HealthKitDataSource()
     @ObservationIgnored private let historyFile = AssessmentHistoryStore()
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -298,6 +305,48 @@ final class AssessmentStore {
         trendReviewStatuses[days] ?? .idle
     }
 
+    var todayActiveEnergy: Double? {
+        let day = Calendar.current.startOfDay(for: snapshot.assessedAt)
+        let today = DateInterval(start: day, end: snapshot.assessedAt)
+        let values = data.activityBuckets.compactMap { bucket -> Double? in
+            guard bucket.activeEnergyKcal > 0, let overlap = bucket.interval.intersection(with: today),
+                  overlap.duration > 0 else { return nil }
+            return bucket.activeEnergyKcal * overlap.duration / bucket.interval.duration
+        }
+        return values.isEmpty ? nil : values.reduce(0, +)
+    }
+
+    func loadCurveSeries(for item: MetricCurveItem, granularity: MetricCurveGranularity) async throws -> [MetricSeriesPoint] {
+        guard item.granularities.contains(granularity) else { return [] }
+        let now = mockProfile == nil ? Date() : snapshot.assessedAt
+        let calendar = Calendar.current
+        let key = CurveKey(item: item, granularity: granularity)
+        guard let bucket = calendar.dateInterval(of: granularity.component, for: now)?.start else { return [] }
+        if mockProfile == nil {
+            guard health.isAvailable, defaults.bool(forKey: "didRequestHealthAccess") else { throw HealthReadError.unavailable }
+            guard UIApplication.shared.isProtectedDataAvailable else { throw HealthReadError.protectedData }
+        }
+        if let cached = curves[key], cached.bucket == bucket, cached.calendar == calendar { return cached.points }
+        let revision = curveRevision
+        let points: [MetricSeriesPoint]
+        if let mockProfile {
+            points = await MockHealthDataSource.readCurveSeries(for: item, granularity: granularity, profile: mockProfile,
+                                                                at: now, calendar: calendar)
+        } else {
+            points = try await health.readCurveSeries(for: item, granularity: granularity, profile: userProfile,
+                                                      at: now, calendar: calendar)
+        }
+        try Task.checkCancellation()
+        guard revision == curveRevision else { throw CancellationError() }
+        curves[key] = (bucket, calendar, points)
+        return points
+    }
+
+    private func invalidateCurves() {
+        curves.removeAll()
+        curveRevision = UUID()
+    }
+
     func updateFreshness() {
         guard lastReadAt != nil || history.latestQuickCheck != nil else { return }
         // Mock profiles describe an instant so a fixture remains reproducible while inspecting it.
@@ -318,6 +367,7 @@ final class AssessmentStore {
             if mockProfile == nil, !Task.isCancelled { needsAdditionalHealthAccess = shouldRequest }
         }
         let read = await localRead
+        if !read { invalidateCurves() }
         guard read, !Task.isCancelled, !isSelfChecking, adviceTask == nil,
               UIApplication.shared.applicationState == .active else { return }
         requestAdvice()
@@ -346,6 +396,7 @@ final class AssessmentStore {
     func requestHealthAccess() async {
         guard mockProfile == nil, !isRequestingHealthAccess else { return }
         guard health.isAvailable else { healthStatus = .unavailable; return }
+        invalidateCurves()
         isRequestingHealthAccess = true
         defer { isRequestingHealthAccess = false }
         do {
@@ -362,6 +413,7 @@ final class AssessmentStore {
 
     func setMockProfile(_ profile: MockProfile?) async {
         guard mockProfile != profile else { return }
+        invalidateCurves()
         healthTask?.cancel()
         healthTask = nil
         healthTaskID = UUID()
@@ -387,6 +439,7 @@ final class AssessmentStore {
     func updateProfile(_ preferences: ProfilePreferences) {
         guard preferences != profilePreferences,
               let encoded = try? JSONEncoder().encode(preferences) else { return }
+        invalidateCurves()
         defaults.set(encoded, forKey: "profilePreferences")
         let scheduleChanged = preferences.sleepSchedule != profilePreferences.sleepSchedule
         profilePreferences = preferences
@@ -707,6 +760,7 @@ final class AssessmentStore {
         }
         guard healthTaskID == id, !Task.isCancelled else { return false }
         data = result
+        invalidateCurves()
         baselineDay = nil
         lastReadAt = Date()
         failedMetrics = result.failedMetrics

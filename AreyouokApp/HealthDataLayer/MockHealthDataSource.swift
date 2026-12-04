@@ -20,11 +20,11 @@ enum MockProfile: String, CaseIterable, Identifiable {
 }
 
 enum MockHealthDataSource {
-    static func load(_ profile: MockProfile, at now: Date, calendar: Calendar) -> HealthData {
+    static func load(_ profile: MockProfile, at now: Date, calendar: Calendar, historyDays: Int = 14) -> HealthData {
         guard profile != .empty else { return HealthData() }
         let today = calendar.startOfDay(for: now)
         var data = HealthData()
-        let historyDays = profile == .coldStart ? 3 : 14
+        let historyDays = profile == .coldStart ? min(3, historyDays) : historyDays
         let morning = calendar.date(bySettingHour: 7, minute: 0, second: 0, of: today) ?? today
         let postExercise = profile == .postWorkout || profile == .postActivity
         let lastWake = min(morning, postExercise ? now.addingTimeInterval(-4 * 3600) : now)
@@ -99,6 +99,62 @@ enum MockHealthDataSource {
             ].compactMap { $0 }
             data.dailyBasalEnergyKcal = 1540
         }
+        // Low-intensity movement supplies daily kcal in the preview without triggering a workout.
+        let recorded = data.activityBuckets.map(\.interval)
+        for offset in (-historyDays)...0 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            for hour in 8..<21 {
+                guard let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day), start < now else { continue }
+                let interval = DateInterval(start: start, end: min(start.addingTimeInterval(1800), now))
+                let kcal = Double(8 + (hour + abs(offset)) % 9) * interval.duration / 1800
+                if !recorded.contains(where: { ($0.intersection(with: interval)?.duration ?? 0) > 0 }),
+                   let bucket = ActivityBucket(interval: interval, activeEnergyKcal: kcal, exerciseMinutes: 0) {
+                    data.activityBuckets.append(bucket)
+                }
+            }
+        }
         return data
+    }
+
+    static func readCurveSeries(for item: MetricCurveItem, granularity: MetricCurveGranularity, profile: MockProfile,
+                                at now: Date, calendar: Calendar) async -> [MetricSeriesPoint] {
+        let series = MetricSeriesAggregator(for: item, granularity: granularity, at: now, calendar: calendar)
+        guard let start = series.bucketStarts.first, profile != .empty else { return [] }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: start), to: calendar.startOfDay(for: now)).day ?? 0
+        let data = load(profile, at: now, calendar: calendar, historyDays: days + 1)
+        if item == .activeEnergy {
+            // A workout fixture can straddle the hour. Apportion that half-hour by its actual overlap.
+            var energy: [MetricSeriesPoint] = []
+            for bucket in data.activityBuckets {
+                var cursor = bucket.interval.start
+                while cursor < bucket.interval.end, let hour = calendar.dateInterval(of: .hour, for: cursor) {
+                    let end = min(hour.end, bucket.interval.end)
+                    let share = end.timeIntervalSince(cursor) / bucket.interval.duration
+                    energy.append(.init(date: cursor, value: bucket.activeEnergyKcal * share))
+                    cursor = end
+                }
+            }
+            return series.aggregate(energy)
+        }
+        var samples = data.samples.filter { item.metrics.contains($0.metric) && (item == .restingHeartRate || $0.period == item.period) }
+        if item.granularities.contains(.hourly) {
+            let byDay = Dictionary(grouping: samples) { calendar.startOfDay(for: $0.referenceDate ?? $0.sampledAt) }
+            for episode in data.sleep {
+                let day = calendar.startOfDay(for: episode.interval.end)
+                guard let originals = byDay[day] else { continue }
+                for metric in item.metrics {
+                    guard let latest = originals.filter({ $0.metric == metric }).max(by: { $0.sampledAt < $1.sampledAt })
+                    else { continue }
+                    var date = (item.period == .night ? episode.interval.start : episode.interval.end).addingTimeInterval(1800)
+                    while date < latest.sampledAt.addingTimeInterval(-1800) {
+                        let hour = Double(calendar.component(.hour, from: date))
+                        let value = latest.value * (1 + 0.014 * sin(hour))
+                        samples.append(.init(metric, value, at: date, period: item.period, referenceDate: latest.referenceDate))
+                        date = date.addingTimeInterval(3600)
+                    }
+                }
+            }
+        }
+        return series.aggregate(series.samplePoints(samples))
     }
 }

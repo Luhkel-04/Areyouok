@@ -7,17 +7,19 @@ extension EnvironmentValues {
 struct RootTabView: View {
     let store: AssessmentStore
     @State private var selectedTab: Page = .today
-    @State private var isDockHidden = false
+    @State private var hiddenDockPages: Set<Page> = []
+    private var isDockHidden: Bool { hiddenDockPages.contains(selectedTab) }
     @Namespace private var dockSelection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let dockHeight: CGFloat = 56
 
     private enum Page: CaseIterable, Hashable {
-        case today, advisor, history, settings
+        case today, metrics, advisor, history, settings
 
         var title: String {
             switch self {
             case .today: "今日"
+            case .metrics: "数据"
             case .advisor: "建议与自查"
             case .history: "趋势"
             case .settings: "设置"
@@ -27,6 +29,7 @@ struct RootTabView: View {
         func symbol(selected: Bool) -> String {
             switch self {
             case .today: selected ? "sun.max.fill" : "sun.max"
+            case .metrics: "chart.xyaxis.line"
             case .advisor: selected ? "bubble.left.and.text.bubble.right.fill" : "bubble.left.and.text.bubble.right"
             case .history: "waveform.path.ecg"
             case .settings: "slider.horizontal.3"
@@ -37,11 +40,13 @@ struct RootTabView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             page(.today) { DashboardView(store: store) }
+            MetricsNavigationView(store: store)
+                .environment(\.isDockHidden, dockVisibility(for: .metrics))
+                .tag(Page.metrics)
             page(.advisor) { AdvisorView(store: store, openSettings: { select(.settings) }) }
             page(.history) { HistoryView(store: store) }
             page(.settings) { SettingsView(store: store) }
         }
-        .environment(\.isDockHidden, $isDockHidden)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !isDockHidden {
                 dock
@@ -66,7 +71,14 @@ struct RootTabView: View {
                 .contentMargins(.bottom, isDockHidden ? 0 : Self.dockHeight, for: .scrollContent)
                 .toolbar(.hidden, for: .tabBar)
         }
+        .environment(\.isDockHidden, dockVisibility(for: page))
         .tag(page)
+    }
+
+    private func dockVisibility(for page: Page) -> Binding<Bool> {
+        Binding(get: { hiddenDockPages.contains(page) }, set: { hidden in
+            if hidden { hiddenDockPages.insert(page) } else { hiddenDockPages.remove(page) }
+        })
     }
 
     private var dock: some View {
@@ -95,7 +107,7 @@ struct RootTabView: View {
                 .foregroundStyle(isSelected ? Color.white : .primary)
                 .symbolEffect(.bounce, value: selectedTab)
                 .symbolEffectsRemoved(reduceMotion || !isSelected)
-                .frame(width: 58, height: Self.dockHeight - 10)
+                .frame(width: 52, height: Self.dockHeight - 10)
                 .background {
                     if isSelected {
                         Capsule()

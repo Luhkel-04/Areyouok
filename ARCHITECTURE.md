@@ -12,6 +12,8 @@ AreyouokApp/                 iOS 17+ SwiftUI 入口、HealthKit 能力和后台�
 ├── Assessment/              评估状态、档案偏好、本机历史、后台刷新调度
 └── Views/                   RootTabView 与悬浮 Dock
     ├── DashboardView.swift  今日评分、训练负荷与依据、共享动态背景及安全提示
+    ├── MetricsOverviewView.swift  数据导航栈、三维概览与板块详情
+    ├── MetricCurveView.swift      单项历史曲线、基线与周期统计
     ├── AdvisorView.swift    建议与自查、手动提问
     ├── SelfCheckView.swift  即时自查表单
     ├── HistoryView.swift    趋势与自查记录
@@ -27,7 +29,7 @@ SyncLayer/                  iPhone 与 Watch 共用的 WatchConnectivity 传输
 Packages/AreyouokCore/
 ├── Package.swift
 ├── Sources/AreyouokCore/
-│   ├── Models/              MetricSample、AssessmentInput、QuickCheckSummary、NapSummary、WorkoutRecord、ActivityBucket、WorkoutLoadSnapshot、UserProfile、SleepSchedule
+│   ├── Models/              MetricSample、MetricSeries、AssessmentInput、QuickCheckSummary、NapSummary、WorkoutRecord、ActivityBucket、WorkoutLoadSnapshot、UserProfile、SleepSchedule
 │   ├── Baseline/            MetricAggregation、PopulationReference、PersonalBaselineEngine、PersonalBaseline
 │   ├── Scoring/             HeartbeatRMSSD、Freshness、LocalVitalityEngine、WorkoutLoadEngine、VitalitySnapshot
 │   ├── Sync/                配对同步载荷、事件排序与脱敏历史
@@ -62,11 +64,13 @@ Packages/AreyouokCore/
 
 ## 4. iPhone 页面与 AI 授权
 
-1. `RootTabView` 把同一个 `AssessmentStore` 传给今日、建议、趋势和设置。四页各有独立的 `NavigationStack`，底部悬浮 Dock 按此顺序切换。`DashboardView` 用圆环展示总分，在评分依据中列出三维子分与权重，并按需显示健康权限提示。`AdvisorView` 展示本地建议或 DeepSeek 解读、体感反差、上次读取时间及 HRV 补采提示，通过 `.sheet` 打开 `SelfCheckView`。两页共用 `VitalityBackground` 与 `SafetyAlertView`，下拉时调用 `refreshForeground()`。明显不适时，两页优先展示护栏，建议页隐藏解读和提问，保留自查入口。悬浮 Dock 为滚动内容预留底部空间，通过环境中的 `isDockHidden` 在提问或设置输入框聚焦时收起。
+1. `RootTabView` 把同一个 `AssessmentStore` 传给今日、数据、建议、趋势和设置。五页各有独立的 `NavigationStack`，底部悬浮 Dock 按此顺序切换。`DashboardView` 用圆环展示总分，在评分依据中列出三维子分与权重，并按需显示健康权限提示。`AdvisorView` 展示本地建议或 DeepSeek 解读、体感反差、上次读取时间及 HRV 补采提示，通过 `.sheet` 打开 `SelfCheckView`。今日、数据概览与建议页共用 `VitalityBackground` 与 `SafetyAlertView`，下拉时调用 `refreshForeground()`。明显不适时，三页优先展示护栏，建议页隐藏解读和提问，保留自查入口。悬浮 Dock 为滚动内容预留底部空间，通过环境中的 `isDockHidden` 在提问或设置输入框聚焦时收起。
 2. `AdvisorSettings` 在本机分别保存健康摘要与用户输入授权，旧记录缺少 `allowsSendingUserInput` 时按关闭读取。设置页在健康摘要关闭时禁用用户输入开关。决策提问、随口记短语和本次自查的自定义活动名称需要两项授权，趋势复盘只需要健康摘要授权。任一授权的保存值发生变化，`AssessmentStore` 会取消当前 AI 任务并使该请求的旧回复失效。
 3. Core 的 `DailyAssessment` 和 `SelfCheckRecord` 可选保存各维度子分及 `scoringModel`。每日记录同时保存夜间门控，自查可保存随口记原文、标签及 `other` 场景的活动名称。旧 JSON 保留原分、晨间底盘和日内修正，自查刷新和标签回写使用同一个记录 ID。
 4. `AdvisorService` 在健康摘要获准且通过明显不适护栏后，按用户输入授权向 `AdvisorSummary` 交付本次自查的活动名称和随口记。活动名称去除首尾空白并限制为 20 字。随口记从前 100 字识别白名单短语。Prompt 将两项数据分别定界。分数与体感有反差时，可随健康摘要发送近 7 个本地日的最多 14 条摘要，内容限于相对天数、场景类别、体感、分数与白名单标签。未填体感时保持可用维度选择流程。
 5. 建议页「问一问」接受用户手动输入的一句安排。当提问不可用时，可从卡片切换到设置页。`DecisionService` 检查护栏、可用分数和双授权，发送当前摘要与独立定界的问题，接收 `DecisionAdvice`。决策摘要只使用当前健康快照与场景类别。iPhone 通过独立任务和请求 ID 管理单轮回复，使用当前评分依据复核异步结果。提问与回复仅保存在本次界面状态中。
+6. 「数据」由 `MetricsNavigationView` 管理独立路径。概览展示三维子分与摘要，板块详情列出 6 项夜间体征、2 项睡眠指标和 3 项日内指标。路径深度通过各 Tab 独立的 `isDockHidden` 绑定收起 Dock，系统返回和边缘右滑逐级出栈。单项曲线使用 Swift Charts，缺测时段留空，HRV 来源切换时分段。参考线取同一指标、同一昼夜的个人历史中位数。
+7. `AssessmentStore.loadCurveSeries` 在打开单项或切换粒度时调用数据源。动态能量由 HealthKit 统计集合按小时或自然日求和。生理指标按需分批读取该项及所需睡眠资料，先压缩为小时或参考日，再由 Core 的 `MetricSeriesAggregator` 合成周、月。曲线缓存限于内存，前台刷新、重新授权、更改档案及本地健康读取更新时失效。聚合和 HRV 回退见 ADR-034。
 
 授权后的健康摘要可携带残余负荷等级、与个人参考的比值、距最近运动的分钟数、今日显式训练次数及基线是否建立中。最近活动依据来自活动圆环时传来源枚举，来自已有训练时传粗粒度类别。动态能量、基础代谢、身高、体重、绝对时间、运动名称、路线和设备信息留在本机。运动负荷参与本地建议，明显不适仍直接触发安全提示。
 

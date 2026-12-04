@@ -197,28 +197,106 @@ final class HealthKitDataSource {
         return data
     }
 
+    #if os(iOS)
+    nonisolated func readCurveSeries(for item: MetricCurveItem, granularity: MetricCurveGranularity,
+                                     profile: UserProfile, at now: Date, calendar: Calendar) async throws -> [MetricSeriesPoint] {
+        let series = MetricSeriesAggregator(for: item, granularity: granularity, at: now, calendar: calendar)
+        guard var start = series.bucketStarts.first else { return [] }
+        if item == .activeEnergy {
+            let interval = granularity == .hourly ? DateComponents(hour: 1)
+                : DateComponents(calendar: calendar, timeZone: calendar.timeZone, day: 1)
+            let totals = try await cumulativeTotals(activeEnergyType, unit: .kilocalorie(), from: start,
+                                                    to: now, interval: interval, includePartialDay: true)
+            return series.aggregate(totals.map { MetricSeriesPoint(date: $0.key.start, value: $0.value) })
+        }
+
+        let selected = await quantities.filter { item.metrics.contains($0.metric) }
+        var points: [MetricSeriesPoint] = []
+        while start <= now {
+            try Task.checkCancellation()
+            guard let next = calendar.date(byAdding: .day, value: 14, to: start) else { break }
+            // A reference day can own samples across midnight. Read the adjoining nights,
+            // then retain only hours or wake/source days owned by this batch.
+            let from = granularity == .hourly ? start : calendar.date(byAdding: .day, value: -1, to: start) ?? start
+            let through = min(now, calendar.date(byAdding: .day, value: 1, to: next) ?? next)
+            let samples = try await curveSamples(for: item, quantities: selected, from: from, through: through,
+                                                 calendar: calendar, schedule: profile.sleepSchedule)
+            points += series.samplePoints(samples, schedule: profile.sleepSchedule).filter { $0.date >= start && $0.date < next }
+            start = next
+        }
+        try Task.checkCancellation()
+        return series.aggregate(points)
+    }
+
+    private nonisolated func curveSamples(for item: MetricCurveItem, quantities: [Quantity], from start: Date,
+                                          through end: Date, calendar: Calendar, schedule: SleepSchedule?) async throws -> [MetricSample] {
+        if item == .restingHeartRate, let quantity = quantities.first {
+            return try await readQuantity(quantity, from: start, through: end).result.get()
+        }
+        let sleepStart = calendar.date(byAdding: .day, value: -1, to: start) ?? start
+        let read = await readSleep(from: sleepStart, through: end)
+        let records = try read.result.getUnlessUnavailable()
+        let sleep = HealthSampleProcessing.sleepEpisodes(from: records ?? [], calendar: calendar, schedule: schedule)
+        if item.dimension == .sleep {
+            guard records != nil else { throw HealthReadError.unavailable }
+            return sleep.flatMap(\.samples)
+        }
+        var raw: [MetricSample] = []
+        var readAny = false
+        for quantity in quantities {
+            try Task.checkCancellation()
+            let read = await readQuantity(quantity, from: start, through: end)
+            if let values = try read.result.getUnlessUnavailable() {
+                raw += values
+                readAny = true
+            }
+        }
+        var samples = HealthSampleProcessing.classify(raw, sleep: sleep, calendar: calendar, schedule: schedule)
+        if item == .nightHRV {
+            let slots = Set(samples.filter { $0.metric == .hrvRMSSD && $0.period == .night && $0.metric.accepts($0.value) }
+                .map { hrvWindow(containing: $0.sampledAt) })
+            let span = DateInterval(start: start, end: end)
+            let windows = HealthSampleProcessing.hrvWindows(sleep: sleep, from: start, through: end, calendar: calendar,
+                                                             schedule: schedule).compactMap { window -> HealthSampleProcessing.HRVWindow? in
+                guard let clipped = window.interval.intersection(with: span), clipped.duration > 0 else { return nil }
+                return .init(interval: clipped, wake: window.wake, estimated: window.estimated)
+            }
+            let derived = try await readRMSSD(windows: windows, at: end, nativeSlots: slots)
+            samples += derived.samples
+            readAny = readAny || !derived.failed
+        }
+        guard readAny else { throw HealthReadError.unavailable }
+        return samples
+    }
+    #endif
+
     private func readTotals(_ type: HKQuantityType, unit: HKUnit, from start: Date, to end: Date,
                             interval: DateComponents) async -> [DateInterval: Double] {
+        do {
+            return try await cumulativeTotals(type, unit: unit, from: start, to: end, interval: interval, includePartialDay: false)
+        } catch {
+            if !Task.isCancelled { Self.logger.notice("Activity statistics unavailable for \(type.identifier, privacy: .public).") }
+            return [:]
+        }
+    }
+
+    private nonisolated func cumulativeTotals(_ type: HKQuantityType, unit: HKUnit, from start: Date, to end: Date,
+                                              interval: DateComponents, includePartialDay: Bool) async throws -> [DateInterval: Double] {
         guard start < end else { return [:] }
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictEndDate)
         let query = HKStatisticsCollectionQueryDescriptor(predicate: .quantitySample(type: type, predicate: predicate),
                                                           options: .cumulativeSum, anchorDate: start,
                                                           intervalComponents: interval)
-        do {
-            let statistics = try await query.result(for: store)
-            var totals: [DateInterval: Double] = [:]
-            for row in statistics.statistics() where row.startDate >= start && row.startDate < end {
-                let intervalEnd = min(row.endDate, end)
-                guard intervalEnd > row.startDate,
-                      let total = row.sumQuantity()?.doubleValue(for: unit), total.isFinite, total > 0 else { continue }
-                if interval.day != nil, row.endDate > end { continue }
-                totals[DateInterval(start: row.startDate, end: intervalEnd)] = total
-            }
-            return totals
-        } catch {
-            if !Task.isCancelled { Self.logger.notice("Activity statistics unavailable for \(type.identifier, privacy: .public).") }
-            return [:]
+        let statistics = try await query.result(for: store)
+        var totals: [DateInterval: Double] = [:]
+        for row in statistics.statistics() where row.startDate >= start && row.startDate < end {
+            let intervalEnd = min(row.endDate, end)
+            guard intervalEnd > row.startDate,
+                  let total = row.sumQuantity()?.doubleValue(for: unit), total.isFinite, total >= 0 else { continue }
+            if !includePartialDay && (total == 0 || (interval.day != nil && row.endDate > end)) { continue }
+            totals[DateInterval(start: row.startDate, end: intervalEnd)] = total
         }
+        return totals
     }
 
     private func readWorkouts(from start: Date, through now: Date) async -> [WorkoutRecord] {
@@ -310,7 +388,7 @@ final class HealthKitDataSource {
         let result: Result<Value, Error>
     }
 
-    private func readRMSSD(windows: [HealthSampleProcessing.HRVWindow], at now: Date,
+    private nonisolated func readRMSSD(windows: [HealthSampleProcessing.HRVWindow], at now: Date,
                            nativeSlots: Set<Int>) async throws -> (samples: [MetricSample], failed: Bool) {
         guard let start = windows.map(\.interval.start).min(), let end = windows.map(\.interval.end).max()
         else { return ([], false) }
@@ -359,7 +437,7 @@ final class HealthKitDataSource {
         return (samples, failed)
     }
 
-    private func readQuantity(_ quantity: Quantity, from start: Date, through end: Date) async -> ReadOutcome<[MetricSample]> {
+    private nonisolated func readQuantity(_ quantity: Quantity, from start: Date, through end: Date) async -> ReadOutcome<[MetricSample]> {
         do {
             let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictEndDate)
             let query = HKSampleQueryDescriptor(predicates: [.quantitySample(type: quantity.type, predicate: predicate)],
@@ -374,7 +452,7 @@ final class HealthKitDataSource {
         }
     }
 
-    private func readSleep(from start: Date, through end: Date) async -> ReadOutcome<[HealthSampleProcessing.SleepRecord]> {
+    private nonisolated func readSleep(from start: Date, through end: Date) async -> ReadOutcome<[HealthSampleProcessing.SleepRecord]> {
         do {
             let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictEndDate)
             let query = HKSampleQueryDescriptor(predicates: [.categorySample(type: sleepType, predicate: predicate)],

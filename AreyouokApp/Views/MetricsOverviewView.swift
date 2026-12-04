@@ -1,0 +1,195 @@
+import SwiftUI
+import AreyouokCore
+
+struct MetricsNavigationView: View {
+    let store: AssessmentStore
+    @State private var path = NavigationPath()
+    @Environment(\.isDockHidden) private var isDockHidden
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            MetricsOverviewView(store: store)
+                .navigationDestination(for: AreyouokCore.Dimension.self) { MetricDimensionView(store: store, dimension: $0) }
+                .navigationDestination(for: MetricCurveItem.self) { MetricCurveView(store: store, item: $0) }
+        }
+        .onChange(of: path.count, initial: true) { _, depth in isDockHidden.wrappedValue = depth > 0 }
+    }
+}
+
+struct MetricsPage<Content: View>: View {
+    let store: AssessmentStore
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let palette = OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
+                    SafetyAlertView(advice: alert)
+                }
+                if let profile = store.mockProfile {
+                    Label("模拟数据 · \(profile.title)", systemImage: "testtube.2").font(.footnote.weight(.semibold))
+                }
+                content()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity)
+        }
+        .background { VitalityBackground(palette: palette).ignoresSafeArea() }
+        .foregroundStyle(palette.prefersDarkText ? Color.black : .white)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+    }
+}
+
+private extension AreyouokCore.Dimension {
+    var symbol: String {
+        switch self {
+        case .nightVitals: "waveform.path.ecg"
+        case .sleep: "bed.double"
+        case .daytime: "sun.max"
+        }
+    }
+
+    var summaryItems: [MetricCurveItem] {
+        switch self {
+        case .nightVitals: [.nightHRV, .nightHeartRate]
+        case .sleep: [.sleepMinutes, .awakeMinutes]
+        case .daytime: [.daytimeHeartRate, .activeEnergy]
+        }
+    }
+}
+
+extension MetricCurveItem {
+    func formatted(_ value: Double) -> String {
+        "\(value.formatted(.number.precision(.fractionLength(0...2)))) \(unit)"
+    }
+
+    @MainActor fileprivate func evidence(in store: AssessmentStore) -> MetricEvidence? {
+        for metric in metrics {
+            if let found = store.snapshot.evidence.first(where: { $0.dimension == dimension && $0.metric == metric && $0.value != nil }) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    @MainActor fileprivate func reading(in store: AssessmentStore) -> String {
+        let value = self == .activeEnergy ? store.todayActiveEnergy : evidence(in: store)?.value
+        return value.map(formatted) ?? "暂无样本"
+    }
+}
+
+extension Metric {
+    var hrvSourceName: String? {
+        switch self {
+        case .hrvRMSSD: "RMSSD"
+        case .hrvSDNN: "SDNN"
+        default: nil
+        }
+    }
+}
+
+struct MetricsOverviewView: View {
+    let store: AssessmentStore
+    private let dimensions: [AreyouokCore.Dimension] = [.nightVitals, .sleep, .daytime]
+
+    var body: some View {
+        MetricsPage(store: store, title: "数据") {
+            ForEach(dimensions, id: \.self) { dimension in
+                NavigationLink(value: dimension) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label(dimension.title, systemImage: dimension.symbol).font(.headline)
+                            Spacer()
+                            if let score = store.snapshot.presentationValue(for: dimension) {
+                                Text("\(Int(score.rounded())) 分").monospacedDigit()
+                            } else {
+                                Text("依据不足").font(.footnote)
+                            }
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        ForEach(dimension.summaryItems, id: \.self) { item in
+                            HStack {
+                                Text(item.title)
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(item.reading(in: store)).monospacedDigit()
+                                    if let evidence = item.evidence(in: store), evidence.freshness == .stale,
+                                       let date = evidence.sampledAt {
+                                        Text("较早 · \(date.formatted(.relative(presentation: .named)))").font(.caption)
+                                    }
+                                }
+                            }
+                            .font(.subheadline)
+                        }
+                    }
+                    .metricCard()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .refreshable { await store.refreshForeground() }
+    }
+}
+
+private struct MetricDimensionView: View {
+    let store: AssessmentStore
+    let dimension: AreyouokCore.Dimension
+
+    var body: some View {
+        MetricsPage(store: store, title: dimension.title) {
+            ForEach(MetricCurveItem.allCases.filter { $0.dimension == dimension }, id: \.self) { item in
+                NavigationLink(value: item) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(item.title).font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        Text(item.reading(in: store)).font(.title3.monospacedDigit())
+                        if item == .activeEnergy {
+                            if let date = store.lastReadAt {
+                                Text("今日累计 · \(date.formatted(date: .abbreviated, time: .shortened)) 更新")
+                            } else {
+                                Text("今日累计 · 动态能量")
+                            }
+                            Text("暂无个人基线")
+                        } else {
+                            let evidence = item.evidence(in: store)
+                            if let evidence, let date = evidence.sampledAt {
+                                let source = evidence.source == .quickCheck ? "即时检测" : evidence.metric.hrvSourceName
+                                Text([source, evidence.freshness.title, date.formatted(.relative(presentation: .named))]
+                                    .compactMap { $0 }.joined(separator: " · "))
+                            }
+                            if let metric = evidence?.metric ?? item.metrics.first {
+                                let entry = evidence?.baseline ?? store.baseline.entry(for: metric, period: item.period)
+                                if let center = entry.personalCenter {
+                                    Text("个人基线 \(item.formatted(center)) · \(entry.days) 天")
+                                } else {
+                                    Text("个人基线建立中")
+                                }
+                            }
+                        }
+                    }
+                    .font(.footnote)
+                    .metricCard()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+extension View {
+    func metricCard() -> some View {
+        padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
+    }
+}

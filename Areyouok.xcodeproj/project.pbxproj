@@ -24,6 +24,8 @@
 		00000000000000000000004F /* AssessmentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000004E /* AssessmentStore.swift */; };
 		000000000000000000000051 /* BackgroundRefreshScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000050 /* BackgroundRefreshScheduler.swift */; };
 		000000000000000000000054 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000053 /* DashboardView.swift */; };
+		000000000000000000000151 /* MetricsOverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000150 /* MetricsOverviewView.swift */; };
+		000000000000000000000153 /* MetricCurveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000152 /* MetricCurveView.swift */; };
 		000000000000000000000061 /* AdvisorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000060 /* AdvisorView.swift */; };
 		000000000000000000000056 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000055 /* HistoryView.swift */; };
 		000000000000000000000058 /* SelfCheckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000057 /* SelfCheckView.swift */; };
@@ -104,6 +106,8 @@
 		00000000000000000000004E /* AssessmentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssessmentStore.swift; sourceTree = "<group>"; };
 		000000000000000000000050 /* BackgroundRefreshScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefreshScheduler.swift; sourceTree = "<group>"; };
 		000000000000000000000053 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		000000000000000000000150 /* MetricsOverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricsOverviewView.swift; sourceTree = "<group>"; };
+		000000000000000000000152 /* MetricCurveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricCurveView.swift; sourceTree = "<group>"; };
 		000000000000000000000060 /* AdvisorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdvisorView.swift; sourceTree = "<group>"; };
 		000000000000000000000055 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		000000000000000000000057 /* SelfCheckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfCheckView.swift; sourceTree = "<group>"; };
@@ -251,6 +255,8 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000053 /* DashboardView.swift */,
+				000000000000000000000150 /* MetricsOverviewView.swift */,
+				000000000000000000000152 /* MetricCurveView.swift */,
 				000000000000000000000060 /* AdvisorView.swift */,
 				000000000000000000000055 /* HistoryView.swift */,
 				000000000000000000000057 /* SelfCheckView.swift */,
@@ -422,6 +428,8 @@
 				00000000000000000000004F /* AssessmentStore.swift in Sources */,
 				000000000000000000000051 /* BackgroundRefreshScheduler.swift in Sources */,
 				000000000000000000000054 /* DashboardView.swift in Sources */,
+				000000000000000000000151 /* MetricsOverviewView.swift in Sources */,
+				000000000000000000000153 /* MetricCurveView.swift in Sources */,
 				000000000000000000000061 /* AdvisorView.swift in Sources */,
 				000000000000000000000056 /* HistoryView.swift in Sources */,
 				000000000000000000000058 /* SelfCheckView.swift in Sources */,
