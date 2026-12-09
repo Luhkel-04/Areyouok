@@ -8,7 +8,8 @@ struct DeepSeekDirectProvider: VitalityAdvisorProvider, DecisionAdvisorProvider,
     let apiKey: String
 
     func response(for summary: AdvisorSummary) async throws -> String {
-        try await send(prompt: AdvisorPrompt.build(summary), maxTokens: 768)
+        try await send(prompt: AdvisorPrompt.build(summary), maxTokens: 768,
+                       systemPrompt: summary.feeling == .unreported ? nil : HealthCommunicationStyle.systemPrompt)
     }
 
     func response(for summary: AdvisorSummary, question: String) async throws -> String {
@@ -27,9 +28,15 @@ struct DeepSeekDirectProvider: VitalityAdvisorProvider, DecisionAdvisorProvider,
         try await send(prompt: ImprovementPlanPrompt.build(summary: summary, horizon: horizon, trend: trend), maxTokens: 1024)
     }
 
-    private func send(prompt: String, maxTokens: Int) async throws -> String {
+    private func send(prompt: String, maxTokens: Int,
+                      systemPrompt: String? = HealthCommunicationStyle.systemPrompt) async throws -> String {
         try Task.checkCancellation()
-        let body = CompletionRequest(model: model, messages: [.init(role: "user", content: prompt)], max_tokens: maxTokens)
+        var messages: [CompletionRequest.Message] = []
+        if let systemPrompt {
+            messages.append(.init(role: "system", content: systemPrompt))
+        }
+        messages.append(.init(role: "user", content: prompt))
+        let body = CompletionRequest(model: model, messages: messages, max_tokens: maxTokens)
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("Bearer " + apiKey, forHTTPHeaderField: "Authorization")

@@ -3,6 +3,51 @@ import AreyouokCore
 
 struct AIAssistantOverlayView: View {
     let store: AssessmentStore
+    let isPresented: Bool
+    let ringCenterY: CGFloat
+    let close: () -> Void
+    let openSettings: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            let fromAbove = ringCenterY < geometry.frame(in: .global).midY
+            ZStack {
+                if isPresented {
+                    Color.black.opacity(0.24)
+                        .ignoresSafeArea()
+                        .onTapGesture(perform: close)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                        .zIndex(1)
+
+                    AIAssistantCard(store: store, close: close, openSettings: openSettings)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .frame(maxHeight: geometry.size.height)
+                        .transition(cardTransition(fromAbove: fromAbove))
+                        .zIndex(2)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .animation(.easeInOut(duration: 0.22), value: isPresented)
+        .allowsHitTesting(isPresented)
+    }
+
+    private func cardTransition(fromAbove: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        let position = AnyTransition.offset(x: 0, y: fromAbove ? -20 : 20)
+            .combined(with: .scale(scale: 0.86, anchor: fromAbove ? .top : .bottom))
+        return .asymmetric(
+            insertion: position.combined(with: .opacity).animation(.spring(response: 0.38, dampingFraction: 0.78)),
+            removal: position.combined(with: .opacity).animation(.easeInOut(duration: 0.20))
+        )
+    }
+}
+
+private struct AIAssistantCard: View {
+    let store: AssessmentStore
     let close: () -> Void
     let openSettings: () -> Void
 
@@ -30,62 +75,50 @@ struct AIAssistantOverlayView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                Color.black.opacity(0.24)
-                    .ignoresSafeArea()
-                    .onTapGesture(perform: close)
-                    .accessibilityHidden(true)
-                VStack(spacing: 0) {
-                    HStack {
-                        Label("AI 助手", systemImage: "sparkles")
-                            .font(.headline)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityFocused($headingFocused)
-                        Spacer()
-                        Button(action: close) {
-                            Image(systemName: "xmark").frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("关闭 AI 助手")
-                    }
-                    .padding(.leading, 18)
-                    .padding(.trailing, 6)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            if let alert {
-                                SafetyAlertView(advice: alert)
-                                adviceAndSelfCheck
-                            } else {
-                                moduleButtons
-                                switch module {
-                                case .check: adviceAndSelfCheck
-                                case .decision:
-                                    if store.snapshot.score == nil { missingScore } else { decisionCard }
-                                case .metrics:
-                                    generationPanel(.metricsAnalysis, state: store.metricsAnalysisState, title: "分析三维数据")
-                                case .plan: planPanel
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 16)
-                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
-                    }
-                    .frame(idealHeight: contentHeight, maxHeight: contentHeight > 0 ? contentHeight : nil)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollDismissesKeyboard(.interactively)
+        VStack(spacing: 0) {
+            HStack {
+                Label("AI 助手", systemImage: "sparkles")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($headingFocused)
+                Spacer()
+                Button(action: close) {
+                    Image(systemName: "xmark").frame(width: 44, height: 44)
                 }
-                .frame(maxWidth: 500)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28))
-                .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
-                .shadow(color: .black.opacity(0.17), radius: 24, y: 10)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(maxHeight: geometry.size.height)
+                .accessibilityLabel("关闭 AI 助手")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.leading, 18)
+            .padding(.trailing, 6)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let alert {
+                        SafetyAlertView(advice: alert)
+                        adviceAndSelfCheck
+                    } else {
+                        moduleButtons
+                        switch module {
+                        case .check: adviceAndSelfCheck
+                        case .decision:
+                            if store.snapshot.score == nil { missingScore } else { decisionCard }
+                        case .metrics:
+                            generationPanel(.metricsAnalysis, state: store.metricsAnalysisState, title: "分析三维数据")
+                        case .plan: planPanel
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 16)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+            }
+            .frame(idealHeight: contentHeight, maxHeight: contentHeight > 0 ? contentHeight : nil)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
+        .frame(maxWidth: 500)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28))
+        .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.17), radius: 24, y: 10)
         .foregroundStyle(.primary)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)

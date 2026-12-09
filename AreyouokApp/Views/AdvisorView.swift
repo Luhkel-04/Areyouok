@@ -4,6 +4,8 @@ import AreyouokCore
 struct AdvisorView: View {
     let store: AssessmentStore
     @State private var path = NavigationPath()
+    @State private var openingID: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isDockHidden) private var isDockHidden
     private enum Destination: Hashable { case contents }
 
@@ -12,81 +14,127 @@ struct AdvisorView: View {
             MetricsPage(store: store, title: "收纳盒") {
                 Text("主动向 AI 发起的解读、提问、分析和计划会收在这里，方便回看、收藏和管理。")
                     .font(.subheadline)
-                NavigationLink(value: Destination.contents) {
+                Button(action: openBox) {
                     let records = store.aiInboxRecords
                     VStack(spacing: 16) {
-                        InboxBoxIllustration(hasRecords: !records.isEmpty)
-                            .frame(width: 144, height: 102)
+                        InboxBoxIllustration(hasRecords: !records.isEmpty, opening: openingID == nil ? 0 : 1)
+                            .frame(width: 204, height: 144)
                             .accessibilityHidden(true)
-                        HStack(spacing: 12) {
-                            Text("\(records.count) 条记录")
-                            Label("\(records.filter(\.isStarred).count) 个收藏", systemImage: "star")
-                            Image(systemName: "chevron.right").font(.caption)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 16) { counts(records) }
+                            VStack(spacing: 6) { counts(records) }
                         }
-                        .font(.subheadline.weight(.medium))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.opacity(0.74))
                     }
-                    .padding(.vertical, 38)
-                    .frame(maxWidth: 380)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 28))
-                    .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(.primary.opacity(0.10)) }
+                    .padding(.vertical, 26)
+                    .padding(.horizontal, 14)
+                    .contentShape(Rectangle())
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("打开收纳内容")
-                .containerRelativeFrame(.vertical) { height, _ in max(246, height * 0.63) }
+                .containerRelativeFrame(.vertical) { height, _ in max(260, height * 0.63) }
+            }
+            .onDisappear {
+                if path.isEmpty { openingID = nil }
             }
             .refreshable { await store.refreshForeground() }
             .navigationDestination(for: Destination.self) { _ in InboxContentsView(store: store) }
         }
-        .onChange(of: path.count, initial: true) { _, depth in isDockHidden.wrappedValue = depth > 0 }
+        .onChange(of: path.count, initial: true) { _, depth in
+            isDockHidden.wrappedValue = depth > 0
+            if depth == 0 { openingID = nil }
+        }
+    }
+
+    @ViewBuilder private func counts(_ records: [AIInboxRecord]) -> some View {
+        Text("\(records.count) 条记录").monospacedDigit()
+        Label("\(records.filter(\.isStarred).count) 个收藏", systemImage: "star").monospacedDigit()
+    }
+
+    private func openBox() {
+        guard path.isEmpty, openingID == nil else { return }
+        if reduceMotion {
+            path.append(Destination.contents)
+            return
+        }
+        let id = UUID()
+        withAnimation(.easeInOut(duration: 0.32)) {
+            openingID = id
+        } completion: {
+            guard openingID == id, path.isEmpty else { return }
+            path.append(Destination.contents)
+        }
     }
 }
 
-private struct InboxBoxIllustration: View {
+private struct InboxBoxIllustration: View, Animatable {
     let hasRecords: Bool
+    var opening: CGFloat
+
+    var animatableData: CGFloat {
+        get { opening }
+        set { opening = newValue }
+    }
 
     var body: some View {
         Canvas { context, size in
-            context.scaleBy(x: size.width / 144, y: size.height / 102)
-            let green = Color(red: 0.25, green: 0.40, blue: 0.33)
-            let opening = Path { path in
-                path.move(to: CGPoint(x: 12, y: 57))
-                path.addLine(to: CGPoint(x: 31, y: 27))
-                path.addQuadCurve(to: CGPoint(x: 38, y: 23), control: CGPoint(x: 33, y: 23))
-                path.addLine(to: CGPoint(x: 106, y: 23))
-                path.addQuadCurve(to: CGPoint(x: 113, y: 27), control: CGPoint(x: 111, y: 23))
-                path.addLine(to: CGPoint(x: 132, y: 57))
+            context.scaleBy(x: size.width / 204, y: size.height / 144)
+            let outline = GraphicsContext.Shading.foreground
+            let stroke = StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
+            let rim = Path { path in
+                path.move(to: CGPoint(x: 29, y: 72))
+                path.addLine(to: CGPoint(x: 51, y: 47))
+                path.addQuadCurve(to: CGPoint(x: 58, y: 44), control: CGPoint(x: 54, y: 44))
+                path.addLine(to: CGPoint(x: 146, y: 44))
+                path.addQuadCurve(to: CGPoint(x: 153, y: 47), control: CGPoint(x: 150, y: 44))
+                path.addLine(to: CGPoint(x: 175, y: 72))
                 path.closeSubpath()
             }
-            context.fill(opening, with: .color(green.opacity(0.85)))
-            if hasRecords {
-                for offset in [0, 8] {
-                    let paper = CGRect(x: 41 - offset, y: 8 + offset, width: 71, height: 54)
-                    context.fill(Path(roundedRect: paper, cornerRadius: 5), with: .color(.white))
-                    context.stroke(Path(roundedRect: paper, cornerRadius: 5), with: .color(green.opacity(0.32)), lineWidth: 1)
-                    for line in 0..<2 {
-                        let rect = CGRect(x: paper.minX + 10, y: paper.minY + 10 + CGFloat(line * 7),
-                                          width: line == 0 ? 38 : 25, height: 2)
-                        context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(green.opacity(0.32)))
+            context.fill(rim, with: .color(Color(red: 0.76, green: 0.55, blue: 0.30).opacity(0.10 + 0.14 * opening)))
+            context.stroke(rim, with: outline, style: stroke)
+
+            let lid = Path { path in
+                let edge = 72 - opening * 62
+                let spread = 73 - opening * 20
+                path.move(to: CGPoint(x: 51, y: 45))
+                path.addLine(to: CGPoint(x: 102 - spread, y: edge))
+                path.addQuadCurve(to: CGPoint(x: 108 - spread, y: edge + 1), control: CGPoint(x: 105 - spread, y: edge + 1))
+                path.addLine(to: CGPoint(x: 96 + spread, y: edge + 1))
+                path.addQuadCurve(to: CGPoint(x: 102 + spread, y: edge), control: CGPoint(x: 99 + spread, y: edge + 1))
+                path.addLine(to: CGPoint(x: 153, y: 45))
+                path.closeSubpath()
+            }
+            context.fill(lid, with: .color(Color(red: 1, green: 0.97, blue: 0.89).opacity(0.42)))
+            context.stroke(lid, with: outline, style: stroke)
+
+            if hasRecords && opening > 0 {
+                var papers = context
+                papers.opacity = opening
+                for shift in [CGFloat(7), 0] {
+                    let paper = CGRect(x: 76 + shift, y: 66 - opening * 39 - shift, width: 54, height: 40)
+                    let shape = Path(roundedRect: paper, cornerRadius: 4)
+                    papers.fill(shape, with: .color(Color(red: 1, green: 0.98, blue: 0.93).opacity(0.88)))
+                    papers.stroke(shape, with: .color(.black.opacity(0.42)), style: .init(lineWidth: 1))
+                    let lines = Path { path in
+                        for line in 0..<2 {
+                            let y = paper.minY + 10 + CGFloat(line * 6)
+                            path.move(to: CGPoint(x: paper.minX + 8, y: y))
+                            path.addLine(to: CGPoint(x: paper.minX + (line == 0 ? 31 : 24), y: y))
+                        }
                     }
+                    papers.stroke(lines, with: .color(.black.opacity(0.30)), style: stroke)
                 }
             }
-            let front = Path { path in
-                path.move(to: CGPoint(x: 12, y: 55))
-                path.addLine(to: CGPoint(x: 48, y: 55))
-                path.addQuadCurve(to: CGPoint(x: 60, y: 65), control: CGPoint(x: 51, y: 65))
-                path.addLine(to: CGPoint(x: 84, y: 65))
-                path.addQuadCurve(to: CGPoint(x: 96, y: 55), control: CGPoint(x: 93, y: 65))
-                path.addLine(to: CGPoint(x: 132, y: 55))
-                path.addLine(to: CGPoint(x: 128, y: 85))
-                path.addQuadCurve(to: CGPoint(x: 118, y: 94), control: CGPoint(x: 127, y: 94))
-                path.addLine(to: CGPoint(x: 26, y: 94))
-                path.addQuadCurve(to: CGPoint(x: 16, y: 85), control: CGPoint(x: 17, y: 94))
-                path.closeSubpath()
-            }
-            context.fill(front, with: .linearGradient(Gradient(colors: [green, Color(red: 0.19, green: 0.31, blue: 0.25)]),
-                                                      startPoint: CGPoint(x: 72, y: 55), endPoint: CGPoint(x: 72, y: 94)))
+
+            let front = Path(roundedRect: CGRect(x: 28, y: 72, width: 148, height: 49), cornerRadius: 9)
+            context.fill(front, with: .color(Color(red: 1, green: 0.98, blue: 0.93).opacity(0.28)))
+            context.stroke(front, with: outline, style: stroke)
+            context.stroke(Path(roundedRect: CGRect(x: 89, y: 90, width: 26, height: 8), cornerRadius: 4),
+                           with: outline, style: stroke)
         }
+        .foregroundStyle(.opacity(0.67))
     }
 }
 

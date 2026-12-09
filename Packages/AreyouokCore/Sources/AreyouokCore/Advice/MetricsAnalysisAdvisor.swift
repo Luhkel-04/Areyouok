@@ -11,13 +11,13 @@ public enum MetricsAnalysisPrompt {
     public static func build(_ summary: AdvisorSummary) throws -> String {
         let data = try JSONEncoder().encode(summary.withoutUserContext())
         return """
-        用简短中文整体解读夜间生命体征、睡眠恢复、日内状态及近期运动残余负荷。保留本地分数。
-        subscores 以 75 为稳态，effectiveWeights 是实际权重。结合相对偏离、数据距今分钟数和基线建立状态解释。
+        根据已有记录，用家常话说说昨晚睡得怎样、白天是否容易累，以及最近运动后缓过来多少。保留本地分数。
+        subscores 以 75 为稳态，effectiveWeights 是实际权重。偏离程度、采样距今多久和个人历史长短只供内部判断。
         workoutLoad.relativeRatio 大于 1 表示残余负荷超出参考。nightGateActive 只是评分规则，不能诊断疾病。
         只讨论有依据的维度；缺项、旧读数、低置信度或缺少可确认的优势时如实说明。勿建议高强度运动。
         \(SafetyGuardrail.disclaimer)
         只返回 JSON 对象，四项均为非空字符串：
-        {"overview":"总体概览","strengths":"表现较好的维度及依据","signalsToWatch":"需要关注的信号","completenessNote":"覆盖、时效与局限"}
+        {"overview":"一句话说现在大概怎么样","strengths":"哪些地方看起来不错，为什么","signalsToWatch":"接下来可以留意什么","completenessNote":"哪些有最近的记录，哪些还说不准"}
         \(String(decoding: data, as: UTF8.self))
         """
     }

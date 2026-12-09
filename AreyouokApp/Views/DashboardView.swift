@@ -31,6 +31,7 @@ struct DashboardView: View {
     @Environment(\.isDockHidden) private var isDockHidden
     @State private var showingAssistant = false
     @State private var chargeStarted: Date?
+    @State private var ringCenterY: CGFloat = 0
     @State private var assistantActivations = 0
     @AccessibilityFocusState private var ringFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -91,12 +92,10 @@ struct DashboardView: View {
         .accessibilityHidden(showingAssistant)
         .allowsHitTesting(!showingAssistant)
         .overlay {
-            if showingAssistant {
-                AIAssistantOverlayView(store: store, close: closeAssistant) {
-                    closeAssistant()
-                    openSettings()
-                }
-                .transition(.opacity)
+            AIAssistantOverlayView(store: store, isPresented: showingAssistant, ringCenterY: ringCenterY,
+                                   close: closeAssistant) {
+                closeAssistant()
+                openSettings()
             }
         }
         .toolbar(showingAssistant ? .hidden : .visible, for: .navigationBar)
@@ -146,11 +145,12 @@ struct DashboardView: View {
             .aspectRatio(1, contentMode: .fit)
             .frame(maxWidth: 220)
             .overlay {
-                OrbitParticles(color: ringColor, chargeStarted: chargeStarted, paused: showingAssistant)
+                OrbitParticles(score: score, color: ringColor, chargeStarted: chargeStarted, paused: showingAssistant)
                     .padding(-22)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).midY }) { ringCenterY = $0 }
             .scaleEffect(!reduceMotion && chargeStarted != nil ? 0.97 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: chargeStarted != nil)
             .contentShape(Circle())
@@ -180,11 +180,11 @@ struct DashboardView: View {
         chargeStarted = nil
         assistantActivations += 1
         isDockHidden.wrappedValue = true
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showingAssistant = true }
+        showingAssistant = true
     }
 
     private func closeAssistant() {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { showingAssistant = false }
+        showingAssistant = false
         isDockHidden.wrappedValue = false
         ringFocused = true
     }
@@ -288,17 +288,54 @@ struct DashboardView: View {
     }
 
     private func evidenceRow(_ evidence: MetricEvidence) -> some View {
-        let baseline = evidence.baseline
+        VStack(alignment: .leading, spacing: 4) {
+            evidenceHeader(evidence)
+            evidenceDetails(evidence)
+                .padding(.horizontal, 10)
+                .foregroundStyle(ink.opacity(0.72))
+        }
+    }
+
+    private func evidenceHeader(_ evidence: MetricEvidence) -> some View {
+        let isCapped = evidence.dimension == .daytime && evidence.scoreChange > 0 && store.snapshot.nightGate.isActive
+        let impact = isCapped ? "恢复偏佳 · 受夜间门控限制" : evidence.impact.title
         return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(evidence.source == .quickCheck ? "即时检测 · 心率" : evidence.metric.title)
-                if let value = evidence.value {
-                    Spacer(minLength: 8)
-                    Text("\(value.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit)")
-                        .monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    evidenceName(evidence)
+                    Spacer(minLength: 0)
+                    evidenceValue(evidence)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    evidenceName(evidence)
+                    evidenceValue(evidence)
                 }
             }
-            .font(.subheadline.weight(.medium))
+            .font(.subheadline.weight(.semibold))
+            Text(impact)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(ink.opacity(0.86))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ink.opacity(palette.cardOpacity * 0.92), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func evidenceName(_ evidence: MetricEvidence) -> Text {
+        Text(evidence.source == .quickCheck ? "即时检测 · 心率" : evidence.metric.title)
+    }
+
+    private func evidenceValue(_ evidence: MetricEvidence) -> Text {
+        guard let value = evidence.value else { return Text("—") }
+        return Text("\(value.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit)")
+            .monospacedDigit()
+    }
+
+    private func evidenceDetails(_ evidence: MetricEvidence) -> some View {
+        let baseline = evidence.baseline
+        return VStack(alignment: .leading, spacing: 4) {
             if evidence.dimension == .daytime, let start = evidence.windowStart, let end = evidence.sampledAt {
                 if evidence.source == .samples {
                     let minutes = Int(end.timeIntervalSince(start) / 60)
@@ -323,13 +360,6 @@ struct DashboardView: View {
                 } else {
                     let window = evidence.estimatedNight ? "估算夜间窗口 · 中位数" : "整夜中位数"
                     Text("\(window) · 共 \(evidence.sampleCount) 个样本")
-                }
-            }
-            if evidence.influence > 0 {
-                if evidence.dimension == .daytime, evidence.scoreChange > 0, store.snapshot.nightGate.isActive {
-                    Text("恢复偏佳 · 受夜间门控限制")
-                } else {
-                    Text(evidence.impact.title)
                 }
             }
             if let date = evidence.sampledAt {
@@ -492,28 +522,50 @@ extension Metric {
 }
 
 private struct OrbitParticles: View {
+    let score: Int?
     let color: Color
     let chargeStarted: Date?
     let paused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var orbitOrigin = Date()
+    @State private var orbitAngle = 0.0
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion || paused)) { timeline in
             Canvas { context, size in
-                let time = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                let charge = reduceMotion ? 0 : chargeStarted.map { min(1, max(0, timeline.date.timeIntervalSince($0) / 0.45)) } ?? 0
+                let level = vitality(for: score)
+                let count = level < 0.5 ? 8 + 8 * level : 12 + 44 * (level - 0.5)
+                let angle = reduceMotion ? 0 : orbitAngle + max(0, timeline.date.timeIntervalSince(orbitOrigin)) * speed(for: score)
+                let hold = chargeStarted.map { timeline.date.timeIntervalSince($0) / 0.45 } ?? 0
+                let charge = reduceMotion ? 0 : min(1, max(0, hold))
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                for index in 0..<12 {
-                    let phase = Double(index) * 2.39996 + time * (index.isMultiple(of: 2) ? 0.13 : 0.09)
-                    let offset = 4 * sin(phase + Double(index))
-                    let radius = min(size.width, size.height) / 2 - 6 + offset - charge * 6
+
+                for index in 0..<Int(count.rounded(.up)) {
+                    // Keep positions evenly distributed as dots are added to the orbit.
+                    let phase = Double(index) * 2.39996 + (angle + 0.24 * charge * charge) * (index.isMultiple(of: 3) ? 0.83 : 1)
+                    let radius = min(size.width, size.height) / 2 - 5 - Double(index % 4) * 2.7 - 7 * charge
                     let point = CGPoint(x: center.x + cos(phase) * radius, y: center.y + sin(phase) * radius)
-                    let dot = CGFloat(index.isMultiple(of: 3) ? 2.1 : 1.3)
+                    let dot = 0.8 + Double((index * 7) % 6) * 0.22
+                    let opacity = min(1, count - Double(index)) * (0.17 + 0.06 * Double(index % 4) + 0.16 * charge)
                     let bounds = CGRect(x: point.x - dot, y: point.y - dot, width: dot * 2, height: dot * 2)
-                    context.fill(Path(ellipseIn: bounds.insetBy(dx: -1.6, dy: -1.6)), with: .color(color.opacity(0.06)))
-                    context.fill(Path(ellipseIn: bounds), with: .color(color.opacity(0.30 + 0.20 * charge)))
+                    if index.isMultiple(of: 3) {
+                        context.fill(Path(ellipseIn: bounds.insetBy(dx: -1.8, dy: -1.8)), with: .color(color.opacity(opacity * 0.20)))
+                    }
+                    context.fill(Path(ellipseIn: bounds), with: .color(color.opacity(opacity)))
                 }
             }
         }
+        .onChange(of: score) { old, _ in
+            let now = Date()
+            orbitAngle += max(0, now.timeIntervalSince(orbitOrigin)) * speed(for: old)
+            orbitOrigin = now
+        }
+    }
+
+    private func vitality(for score: Int?) -> Double { Double(min(100, max(0, score ?? 0))) / 100 }
+
+    private func speed(for score: Int?) -> Double {
+        let level = vitality(for: score)
+        return 0.06 + 0.5 * level * level
     }
 }

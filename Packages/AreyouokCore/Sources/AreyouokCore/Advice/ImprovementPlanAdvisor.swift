@@ -47,12 +47,12 @@ public enum ImprovementPlanPrompt {
         }
         return """
         \(instructions)
-        用简短中文结合当前活力分、体感和场景、三维子分、生效权重、相对偏离及数据新鲜度。
+        内部参考当前活力分、体感和场景、三维子分、生效权重、相对偏离及数据新鲜度。用家常话把每一步说清楚。
         75 为稳态，夜间门控只是评分规则。workoutLoad.relativeRatio 大于 1 表示运动残余负荷高于参考。
         给轻量、安全的建议，严禁建议高强度运动。标题、行动步骤和观察重点只写可以做的轻量替代动作，无需列举高强度项目。不得诊断疾病、承诺恢复或给出用药方案。
         \(SafetyGuardrail.disclaimer)
         只返回 JSON 对象，所有文本非空，actionSteps 为非空字符串数组：
-        {"horizon":"\(horizon.rawValue)","headline":"计划标题","diagnosis":"现有依据与状态","actionSteps":["具体步骤"],"focusNote":"观察重点","confidenceNote":"资料局限","cautionLevel":"normal|paceDown|restNow|safetyAlert"}
+        {"horizon":"\(horizon.rawValue)","headline":"一句话说先做什么","diagnosis":"说说为什么这样安排","actionSteps":["照着就能做的一步"],"focusNote":"做完后留意什么","confidenceNote":"从现有记录还看不准什么","cautionLevel":"normal|paceDown|restNow|safetyAlert"}
         当前摘要：\(String(decoding: current, as: UTF8.self))
         """
     }

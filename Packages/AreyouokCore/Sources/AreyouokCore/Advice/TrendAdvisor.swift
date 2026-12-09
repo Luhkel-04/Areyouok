@@ -80,7 +80,7 @@ public enum TrendPrompt {
         这是历史复盘，不判断此刻是否适合运动或继续活动。记录出现明显不适时，不得建议硬撑或继续高强度活动。禁止作出医疗诊断。
         \(SafetyGuardrail.disclaimer)
         只返回一个 JSON 对象，四个字段均为非空字符串：
-        {"headline":"一句核心标题","patternSummary":"2–3 句描述跨天模式","weeklyAdvice":"一条可执行的周期建议","confidenceNote":"说明记录覆盖和可以判断的范围"}
+        {"headline":"一句话说说这几天过得怎么样","patternSummary":"两三句说清哪些情况只出现一次，哪些反复出现","weeklyAdvice":"接下来几天可以试的一件小事","confidenceNote":"有几天记录，哪些还看不准"}
         \(json)
         """
     }
