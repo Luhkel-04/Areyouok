@@ -20,8 +20,10 @@ public struct PersonalBaseline: Codable, Equatable, Sendable {
         public let days: Int
         public let isDrifted: Bool
         public var isBuilding: Bool { days < Self.buildingDays }
-        public var progressNote: String? {
-            isBuilding ? "个人基线建立中（已收集 \(days)/\(Self.buildingDays) 天）" : nil
+        public var progressNote: String? { progressNote(in: .zhHans) }
+
+    public func progressNote(in language: AppLanguage) -> String? {
+            isBuilding ? language.text("个人基线建立中（已收集 %@/%@ 天）", days, Self.buildingDays) : nil
         }
     }
 

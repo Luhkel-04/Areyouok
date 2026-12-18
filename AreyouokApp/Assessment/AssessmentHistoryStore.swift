@@ -86,6 +86,7 @@ struct CachedTrendReview: Codable {
     let generatedAt: Date
     let latestDailyDate: Date
     let insight: TrendInsight
+    var language: AppLanguage?
 }
 
 struct TrendReviewWindow {
@@ -110,7 +111,7 @@ struct TrendReviewWindow {
         }.reversed()
     }
 
-    func summary(checks: [SelfCheckRecord]) -> TrendSummary {
+    func summary(checks: [SelfCheckRecord], language: AppLanguage) -> TrendSummary {
         let groupedChecks = Dictionary(grouping: checks.filter { $0.date <= now && domain.contains($0.date) }) {
             calendar.startOfDay(for: $0.date)
         }
@@ -119,7 +120,7 @@ struct TrendReviewWindow {
             let day = calendar.startOfDay(for: record.date)
             guard let daysAgo = calendar.dateComponents([.day], from: day, to: today).day else { return nil }
             let checks = groupedChecks[day, default: []].map {
-                TrendDaySummary.Check(context: $0.context, feeling: $0.feeling, tags: $0.tags ?? [])
+                TrendDaySummary.Check(context: $0.context, feeling: $0.feeling, tags: $0.tags ?? [], language: language)
             }
             return TrendDaySummary(daysAgo: daysAgo, score: record.score, morningBase: record.morningBase,
                                    intradayDelta: record.intradayDelta, nightGateActive: record.nightGateActive,

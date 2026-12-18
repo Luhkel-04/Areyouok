@@ -3,19 +3,27 @@ import AreyouokCore
 
 enum MockProfile: String, CaseIterable, Identifiable {
     case restored, tired, stale, partial, coldStart, postWorkout, postActivity, empty
+    case pitchDemo
 
     var id: String { rawValue }
-    var title: String {
+    func title(in language: AppLanguage) -> String {
         switch self {
-        case .restored: "恢复良好"
-        case .tired: "恢复不足"
-        case .stale: "日内样本过期"
-        case .partial: "缺少夜间指标"
-        case .coldStart: "个人历史不足"
-        case .postWorkout: "力量训练后 2 小时"
-        case .postActivity: "活动圆环运动后 90 分钟"
-        case .empty: "没有样本"
+        case .restored: language.ui("恢复良好")
+        case .tired: language.ui("恢复不足")
+        case .stale: language.ui("日内样本过期")
+        case .partial: language.ui("缺少夜间指标")
+        case .coldStart: language.ui("个人历史不足")
+        case .postWorkout: language.ui("力量训练后 2 小时")
+        case .postActivity: language.ui("活动圆环运动后 90 分钟")
+        case .empty: language.ui("没有样本")
+        case .pitchDemo: language.ui("路演演示 · 58分")
         }
+    }
+
+    func assessmentTime(on date: Date, calendar: Calendar) -> Date {
+        guard self == .pitchDemo else { return date }
+        // Replay the same pre-lunch instant even when presenting before sunrise.
+        return calendar.date(bySettingHour: 11, minute: 30, second: 0, of: date) ?? date
     }
 }
 
@@ -32,6 +40,15 @@ enum MockHealthDataSource {
             guard let wake = calendar.date(byAdding: .day, value: offset, to: lastWake),
                   let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
             let variation = Double(abs(offset) % 4)
+            if profile == .pitchDemo && offset == 0 {
+                appendPitchMorning(to: &data, wake: morning, now: now)
+                continue
+            }
+            if profile == .pitchDemo && offset.isMultiple(of: 2),
+               let workout = WorkoutRecord(interval: DateInterval(start: wake.addingTimeInterval(3 * 3600), duration: 1800),
+                                           category: .cardio, effortScore: 5) {
+                data.workouts.append(workout)
+            }
             let tired = offset == 0 && profile == .tired
             let minutes = tired ? 305 : 450 - variation * 9
             let awake = tired ? 50 : 20 + variation
@@ -114,6 +131,37 @@ enum MockHealthDataSource {
             }
         }
         return data
+    }
+
+    private static func appendPitchMorning(to data: inout HealthData, wake: Date, now: Date) {
+        let sleep = SleepEpisode(interval: DateInterval(start: wake.addingTimeInterval(-350 * 60), end: wake),
+                                 asleepMinutes: 330, awakeMinutes: 20,
+                                 stages: SleepStages(coreMinutes: 190, deepMinutes: 65, remMinutes: 75))
+        data.sleep.append(sleep)
+        data.samples += sleep.samples
+        let night = wake.addingTimeInterval(-45 * 60)
+        data.samples += [
+            MetricSample(.heartRate, 64, at: night, period: .night, referenceDate: wake),
+            MetricSample(.restingHeartRate, 67, at: wake),
+            MetricSample(.respiratoryRate, 15.8, at: night, period: .night, referenceDate: wake),
+            MetricSample(.oxygenPercent, 97.6, at: night, period: .night, referenceDate: wake),
+            MetricSample(.wristTemperature, 36.25, at: night, period: .night, referenceDate: wake)
+        ]
+        for window in 0..<4 {
+            let time = night.addingTimeInterval(Double(-window * 600))
+            data.samples.append(MetricSample(.hrvRMSSD, 32, at: time, period: .night, referenceDate: wake))
+            data.samples.append(MetricSample(.hrvSDNN, 40, at: time, period: .night, referenceDate: wake))
+        }
+        for window in 0..<6 {
+            let time = now.addingTimeInterval(Double(-120 - window * 300))
+            data.samples += [MetricSample(.heartRate, 78, at: time), MetricSample(.hrvRMSSD, 39, at: time),
+                             MetricSample(.hrvSDNN, 48, at: time)]
+        }
+        let end = now.addingTimeInterval(-90 * 60)
+        if let workout = WorkoutRecord(interval: DateInterval(start: end.addingTimeInterval(-34 * 60), end: end),
+                                       category: .cardio, effortScore: 9) {
+            data.workouts.append(workout)
+        }
     }
 
     static func readCurveSeries(for item: MetricCurveItem, granularity: MetricCurveGranularity, profile: MockProfile,

@@ -3,6 +3,7 @@ import Charts
 import AreyouokCore
 
 struct MetricCurveView: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     let item: MetricCurveItem
     @State private var granularity: MetricCurveGranularity
@@ -14,7 +15,7 @@ struct MetricCurveView: View {
     private enum LoadState {
         case loading
         case loaded([MetricSeriesPoint])
-        case failed(String)
+        case failed(protectedData: Bool)
     }
 
     private struct Request: Equatable {
@@ -33,10 +34,10 @@ struct MetricCurveView: View {
 
     private var periodTitle: String {
         switch granularity {
-        case .hourly: "近 24 小时"
-        case .daily: "近 30 天"
-        case .weekly: "近 12 周"
-        case .monthly: "近 12 个月"
+        case .hourly: language.ui("近 24 小时")
+        case .daily: language.ui("近 30 天")
+        case .weekly: language.ui("近 12 周")
+        case .monthly: language.ui("近 12 个月")
         }
     }
 
@@ -44,23 +45,24 @@ struct MetricCurveView: View {
         let calendar = Calendar.current
         let starts = granularity.bucketStarts(at: store.snapshot.assessedAt, calendar: calendar)
         let request = Request(item: item, granularity: granularity, revision: store.curveRevision, bucket: starts.last, retry: retry)
-        MetricsPage(store: store, title: item.title) {
-            Picker("时间粒度", selection: $granularity) {
-                ForEach(item.granularities, id: \.self) { Text($0.title).tag($0) }
+        MetricsPage(store: store, title: item.title(in: language)) {
+            Picker(language.ui("时间粒度"), selection: $granularity) {
+                ForEach(item.granularities, id: \.self) { Text($0.title(in: language)).tag($0) }
             }
             .pickerStyle(.segmented)
 
             VStack(alignment: .leading, spacing: 14) {
-                Text("\(periodTitle) · \(item.unit)").font(.headline)
+                Text("\(periodTitle) · \(item.unit(in: language))").font(.headline)
                 switch state {
                 case .loading:
-                    ProgressView("正在读取曲线…").frame(maxWidth: .infinity, minHeight: 160)
-                case .failed(let message):
-                    Text(message).font(.subheadline)
-                    Button("重新读取") { retry += 1 }.buttonStyle(.bordered)
+                    ProgressView(language.ui("正在读取曲线…")).frame(maxWidth: .infinity, minHeight: 160)
+                case .failed(let protectedData):
+                    Text(protectedData ? language.ui("健康数据受保护，请解锁后重试。")
+                         : store.healthStatus.message(in: language) ?? language.ui("暂时无法读取曲线，请重试。")).font(.subheadline)
+                    Button(language.ui("重新读取")) { retry += 1 }.buttonStyle(.bordered)
                 case .loaded(let points):
                     if points.isEmpty {
-                        ContentUnavailableView("此周期暂无样本", systemImage: "chart.xyaxis.line")
+                        ContentUnavailableView(language.ui("此周期暂无样本"), systemImage: "chart.xyaxis.line")
                     } else {
                         curve(points, starts: starts)
                     }
@@ -81,8 +83,7 @@ struct MetricCurveView: View {
                 state = .loaded(points)
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
-                state = .failed((error as? HealthReadError) == .protectedData ? "健康数据受保护，请解锁后重试。"
-                                : store.healthStatus.message ?? "暂时无法读取曲线，请重试。")
+                state = .failed(protectedData: (error as? HealthReadError) == .protectedData)
             }
         }
     }
@@ -120,10 +121,10 @@ struct MetricCurveView: View {
             Chart {
                 ForEach(plotted) { reading in
                     let point = reading.point
-                    let x = PlottableValue.value("周期", point.date)
-                    let y = PlottableValue.value(item.unit, point.value)
-                    let series = PlottableValue.value("连续时段", reading.segment)
-                    AreaMark(x: x, yStart: .value("下界", domain.lowerBound), yEnd: y, series: series)
+                    let x = PlottableValue.value(language.ui("周期"), point.date)
+                    let y = PlottableValue.value(item.unit(in: language), point.value)
+                    let series = PlottableValue.value(language.ui("连续时段"), reading.segment)
+                    AreaMark(x: x, yStart: .value(language.ui("下界"), domain.lowerBound), yEnd: y, series: series)
                         .foregroundStyle(accent.opacity(0.15)).accessibilityHidden(true)
                     LineMark(x: x, y: y, series: series)
                         .foregroundStyle(accent).accessibilityHidden(true)
@@ -131,21 +132,21 @@ struct MetricCurveView: View {
                         .symbol(point.metric == .hrvSDNN ? .diamond : .circle)
                         .symbolSize(24)
                         .foregroundStyle(accent)
-                        .accessibilityLabel([item.title, point.metric?.hrvSourceName, point.date.formatted(date: .abbreviated, time: granularity == .hourly ? .shortened : .omitted)]
-                            .compactMap { $0 }.joined(separator: "，"))
-                        .accessibilityValue(item.formatted(point.value))
+                        .accessibilityLabel([item.title(in: language), point.metric?.hrvSourceName, point.date.formatted(Date.FormatStyle(date: .abbreviated, time: granularity == .hourly ? .shortened : .omitted, locale: language.locale))]
+                            .compactMap { $0 }.joined(separator: language == .en ? ", " : "，"))
+                        .accessibilityValue(item.formatted(point.value, in: language))
                 }
                 ForEach(baselines, id: \.metric) { baseline in
-                    RuleMark(y: .value("个人基线", baseline.center))
+                    RuleMark(y: .value(language.ui("个人基线"), baseline.center))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: baseline.metric == .hrvSDNN ? [2, 3] : [6, 3]))
                         .foregroundStyle(.black.opacity(0.6))
                 }
                 if let selected = selectedPoint {
-                    RuleMark(x: .value("选中时间", selected.date))
+                    RuleMark(x: .value(language.ui("选中时间"), selected.date))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                         .foregroundStyle(accent.opacity(0.45))
                         .accessibilityHidden(true)
-                    PointMark(x: .value("周期", selected.date), y: .value(item.unit, selected.value))
+                    PointMark(x: .value(language.ui("周期"), selected.date), y: .value(item.unit(in: language), selected.value))
                         .symbol {
                             Circle()
                                 .fill(accent)
@@ -200,7 +201,7 @@ struct MetricCurveView: View {
             }
             ForEach(baselines, id: \.metric) { baseline in
                 let name = baseline.metric.hrvSourceName.map { " · \($0)" } ?? ""
-                Text("个人基线\(name)　\(item.formatted(baseline.center))").font(.caption)
+                Text(language.ui("个人基线%@　%@", name, item.formatted(baseline.center, in: language))).font(.caption)
             }
         }
     }
@@ -222,7 +223,7 @@ struct MetricCurveView: View {
     private func callout(for point: MetricSeriesPoint) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(item.formatted(point.value)).font(.subheadline.bold().monospacedDigit())
+                Text(item.formatted(point.value, in: language)).font(.subheadline.bold().monospacedDigit())
                 if let source = point.metric?.hrvSourceName { Text(source).font(.caption2) }
             }
             Text(periodLabel(for: point.date)).font(.caption).foregroundStyle(.black.opacity(0.72))
@@ -239,33 +240,30 @@ struct MetricCurveView: View {
     private func periodLabel(for date: Date) -> String {
         let calendar = Calendar.current
         func monthDay(_ date: Date) -> String {
-            "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日"
+            date.formatted(.dateTime.month(.abbreviated).day().locale(language.locale))
         }
         switch granularity {
-        case .hourly:
-            let time = String(format: "%02d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
-            return "\(monthDay(date)) \(time)"
-        case .daily:
-            return monthDay(date)
+        case .hourly: return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: language.locale))
+        case .daily: return monthDay(date)
         case .weekly:
             guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else { return monthDay(date) }
             return "\(monthDay(week.start))–\(monthDay(week.end.addingTimeInterval(-1)))"
         case .monthly:
-            return "\(calendar.component(.year, from: date))年\(calendar.component(.month, from: date))月"
+            return date.formatted(.dateTime.year().month(.abbreviated).locale(language.locale))
         }
     }
 
     private func statistics(_ points: [MetricSeriesPoint]) -> some View {
         let sources: [Metric?] = item == .activeEnergy ? [nil] : item.metrics.map { Optional($0) }
         return VStack(alignment: .leading, spacing: 8) {
-            Text("周期统计").font(.headline)
+            Text(language.ui("周期统计")).font(.headline)
             ForEach(sources, id: \.self) { source in
                 let values = points.filter { $0.metric == source }.map(\.value)
                 if let low = values.min(), let high = values.max() {
                     if let name = source?.hrvSourceName { Text(name).font(.subheadline.weight(.semibold)) }
-                    LabeledContent("均值", value: item.formatted(values.reduce(0, +) / Double(values.count)))
-                    LabeledContent("最高", value: item.formatted(high))
-                    LabeledContent("最低", value: item.formatted(low))
+                    LabeledContent(language.ui("均值"), value: item.formatted(values.reduce(0, +) / Double(values.count), in: language))
+                    LabeledContent(language.ui("最高"), value: item.formatted(high, in: language))
+                    LabeledContent(language.ui("最低"), value: item.formatted(low, in: language))
                 }
             }
         }

@@ -1,31 +1,10 @@
 import SwiftUI
 import AreyouokCore
 
-private extension WorkoutLoadLevel {
-    var title: String {
-        switch self {
-        case .none: "无"
-        case .light: "偏低"
-        case .moderate: "适中"
-        case .high: "偏高"
-        case .excessive: "很高"
-        }
-    }
-}
 
-private extension WorkoutCategory {
-    var title: String {
-        switch self {
-        case .cardio: "有氧训练"
-        case .strength: "力量训练"
-        case .hiit: "高强度训练"
-        case .mixed: "综合运动"
-        case .recovery: "轻量恢复活动"
-        }
-    }
-}
 
 struct DashboardView: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     let openSettings: () -> Void
     @Environment(\.isDockHidden) private var isDockHidden
@@ -42,31 +21,41 @@ struct DashboardView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
-                    SafetyAlertView(advice: alert)
-                }
                 if let profile = store.mockProfile {
-                    Label("模拟数据 · \(profile.title)", systemImage: "testtube.2")
+                    Label(language.ui("模拟数据 · %@", profile.title(in: language)), systemImage: "testtube.2")
                         .font(.footnote.weight(.semibold))
                 }
                 scoreRing
+                if store.mockProfile == .pitchDemo {
+                    DisclosureGroup {
+                        dimensionRows
+                        if let read = store.lastReadAt {
+                            Label(language.ui("读取时间 %@ · 模拟时刻 %@", read.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: language.locale)), store.snapshot.assessedAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: language.locale))), systemImage: "clock")
+                                .font(.footnote)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } label: {
+                        Text(language.ui("评分依据")).font(.title3.bold())
+                    }
+                    .tint(ink)
+                }
                 workoutLoadCard
                 if store.mockProfile == nil,
                    store.healthStatus == .ready, store.needsAdditionalHealthAccess {
                     Button {
                         Task { await store.requestHealthAccess() }
                     } label: {
-                        Label("补充连接苹果健康（训练与活动消耗）", systemImage: "heart.text.square")
+                        Label(language.ui("补充连接苹果健康（训练与活动消耗）"), systemImage: "heart.text.square")
                             .font(.footnote.weight(.semibold))
                     }
                     .buttonStyle(.bordered)
                     .disabled(store.isRequestingHealthAccess)
-                } else if let message = store.healthStatus.message {
+                } else if let message = store.healthStatus.message(in: language) {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(message, systemImage: "heart.text.square")
                             .font(.subheadline)
                         if store.healthStatus == .needsPermission {
-                            Button("连接苹果健康") { Task { await store.requestHealthAccess() } }
+                            Button(language.ui("连接苹果健康")) { Task { await store.requestHealthAccess() } }
                                 .buttonStyle(.bordered)
                                 .disabled(store.isRequestingHealthAccess)
                         }
@@ -75,8 +64,8 @@ struct DashboardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 20))
                 }
-                baselineDetails
-                Text(SafetyGuardrail.disclaimer)
+                if store.mockProfile != .pitchDemo { baselineDetails }
+                Text(SafetyGuardrail.disclaimer(in: language))
                     .font(.footnote)
                     .foregroundStyle(ink.opacity(0.70))
             }
@@ -84,6 +73,14 @@ struct DashboardView: View {
             .padding(.vertical, 16)
             .frame(maxWidth: 620)
             .frame(maxWidth: .infinity)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling, language: language) {
+                SafetyAlertView(advice: alert)
+                    .frame(maxWidth: 620)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 6)
+            }
         }
         .background {
             VitalityBackground(palette: palette)
@@ -103,7 +100,7 @@ struct DashboardView: View {
         .foregroundStyle(ink)
         .refreshable { await store.refreshForeground() }
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("身体活力")
+        .navigationTitle(language.ui("身体活力"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .tint(Color(red: 0.15, green: 0.27, blue: 0.23))
@@ -133,9 +130,9 @@ struct DashboardView: View {
                         .font(.system(size: 88, weight: .light, design: .serif))
                         .monospacedDigit()
                         .contentTransition(.numericText())
-                        .accessibilityLabel("活力分 \(score)")
+                        .accessibilityLabel(language.ui("活力分 %@", score))
                 } else {
-                    Text("数据不足")
+                    Text(language.ui("数据不足"))
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
@@ -160,9 +157,9 @@ struct DashboardView: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: score)
 
             if store.snapshot.feeling != .unwell, let level = store.snapshot.level {
-                Text(level.title).font(.headline)
+                Text(level.statusWord(in: language)).font(.headline)
             }
-            Text("长按圆环唤醒 AI 助手")
+            Text(language.ui("长按圆环唤醒 AI 助手"))
                 .font(.footnote)
                 .foregroundStyle(ink.opacity(0.70))
         }
@@ -172,7 +169,7 @@ struct DashboardView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityFocused($ringFocused)
         .accessibilityAction { openAssistant() }
-        .accessibilityAction(named: "打开 AI 助手") { openAssistant() }
+        .accessibilityAction(named: language.ui("打开 AI 助手")) { openAssistant() }
     }
 
     private func openAssistant() {
@@ -195,15 +192,15 @@ struct DashboardView: View {
         let recovering = (load?.daytimePenalty ?? 0) > 0
         let recordedWorkout = (load?.todayWorkoutCount ?? 0) > 0
         let hasActivityToday = recordedWorkout || load?.hasImplicitActivityToday == true
-        let title = hasActivityToday ? "今日负荷 · \(todayLevel.title)" : "今日负荷 · 暂无记录"
+        let title = hasActivityToday ? language.ui("今日负荷 · %@", todayLevel.title(in: language)) : language.ui("今日负荷 · 暂无记录")
         let end = recordedWorkout ? load?.latestWorkoutEndedAt : load?.latestActivityEndedAt
         let fromRings = !recordedWorkout && load?.latestActivitySource == .activityRings
-        let source = fromRings ? "活动圆环消耗" : load?.latestWorkoutCategory?.title
-        let recovery = fromRings || load?.latestImplicitActivityEndedAt != nil ? "近期活动仍在恢复" : "近期训练仍在恢复"
+        let source = fromRings ? language.ui("活动圆环消耗") : load?.latestWorkoutCategory?.title(in: language)
+        let recovery = fromRings || load?.latestImplicitActivityEndedAt != nil ? language.ui("近期活动仍在恢复") : language.ui("近期训练仍在恢复")
         let detail = end.flatMap { date -> String? in
             guard hasActivityToday || recovering, let source else { return nil }
             let age = ageLabel(store.snapshot.assessedAt.timeIntervalSince(date))
-            return "\(age) · \(source) · \(recovering ? recovery : "当前无扣分")"
+            return "\(age) · \(source) · \(recovering ? recovery : language.ui("当前无扣分"))"
         }
 
         return VStack(alignment: .leading, spacing: 5) {
@@ -214,62 +211,92 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 18))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([title, detail].compactMap { $0 }.joined(separator: "，"))
+        .accessibilityLabel([title, detail].compactMap { $0 }.joined(separator: language == .en ? ", " : "，"))
     }
 
     private var baselineDetails: some View {
         let drivers = store.snapshot.keyDrivers.map {
-            let name = $0.source == .quickCheck ? "即时检测" : $0.metric.title
+            let name = $0.source == .quickCheck ? language.ui("即时检测") : $0.metric.title(in: language)
             return "\(name)\($0.scoreChange > 0 ? " ↑" : " ↓")"
         }
-        let workout = (store.snapshot.workoutLoad?.daytimePenalty ?? 0) >= 1 ? ["运动残余负荷 ↓"] : []
-        let summary = (workout + drivers).prefix(3).joined(separator: "、")
+        let workout = (store.snapshot.workoutLoad?.daytimePenalty ?? 0) >= 1 ? [language.ui("运动残余负荷 ↓")] : []
+        let summary = (workout + drivers).prefix(3).formatted(.list(type: .and).locale(language.locale))
         return VStack(alignment: .leading, spacing: 14) {
-            Text("评分依据").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text(language.ui("评分依据")).font(.title3.bold()).accessibilityAddTraits(.isHeader)
             if store.snapshot.score != nil, store.snapshot.isLowConfidence {
-                Text("夜间及睡眠依据不足 · 低置信度").font(.footnote)
+                Text(language.ui("夜间及睡眠依据不足 · 低置信度")).font(.footnote)
             }
             if store.snapshot.nightGate.isActive {
-                let metrics = store.snapshot.nightGate.activeMetrics.map(\.title).joined(separator: "、")
-                Text("夜间异常门控 · \(metrics) · 日内恢复加分受限").font(.footnote)
+                let metrics = store.snapshot.nightGate.activeMetrics.map { $0.title(in: language) }.formatted(.list(type: .and).locale(language.locale))
+                Text(language.ui("夜间异常门控 · %@ · 日内恢复加分受限", metrics)).font(.footnote)
             }
             if !summary.isEmpty {
-                Text("主要影响 · \(summary)").font(.footnote)
+                Text(language.ui("主要影响 · %@", summary)).font(.footnote)
             }
-            ForEach(dimensions, id: \.self) { dimension in
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(store.snapshot.evidence.filter { $0.dimension == dimension }, id: \.metric) {
-                            evidenceRow($0)
-                        }
-                        if dimension == .daytime, store.snapshot.napPoints > 0 {
-                            Text("小憩 \(signedPoints(store.snapshot.napPoints)) 分").font(.footnote)
-                        }
-                        if dimension == .daytime, let load = store.snapshot.workoutLoad,
-                           load.daytimePenalty > 0, let end = store.snapshot.workoutEvidenceAt {
-                            let age = ageLabel(store.snapshot.assessedAt.timeIntervalSince(end))
-                            let points = load.daytimePenalty.formatted(.number.precision(.fractionLength(0...1)))
-                            let deduction = load.daytimePenalty < 0.1 ? "扣分不到 0.1" : "−\(points)"
-                            Text("近期运动残余负荷 \(deduction) 分 · \(age)").font(.footnote)
-                        }
-                        if dimension == .sleep, let stages = store.sleep?.stages {
-                            Text("核心睡眠 \(Int(stages.coreMinutes.rounded())) 分钟 · 深睡 \(Int(stages.deepMinutes.rounded())) 分钟 · REM \(Int(stages.remMinutes.rounded())) 分钟")
-                                .font(.footnote)
-                        }
+            dimensionRows
+        }
+    }
+
+    private var dimensionRows: some View {
+        ForEach(dimensions, id: \.self) { dimension in
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(store.snapshot.evidence.filter { $0.dimension == dimension }, id: \.metric) {
+                        evidenceRow($0)
                     }
-                    .padding(.top, 12)
-                } label: {
+                    if dimension == .daytime, store.snapshot.napPoints > 0 {
+                        Text(language.ui("小憩 %@ 分", signedPoints(store.snapshot.napPoints))).font(.footnote)
+                    }
+                    if dimension == .daytime, let load = store.snapshot.workoutLoad,
+                       load.daytimePenalty > 0, let end = store.snapshot.workoutEvidenceAt {
+                        let age = ageLabel(store.snapshot.assessedAt.timeIntervalSince(end))
+                        let points = load.daytimePenalty.formatted(.number.locale(language.locale).precision(.fractionLength(0...1)))
+                        let deduction = load.daytimePenalty < 0.1 ? language.ui("扣分不到 0.1") : "−\(points)"
+                        Text(language.ui("近期运动残余负荷 %@ 分 · %@", deduction, age)).font(.footnote)
+                    }
+                    if dimension == .sleep, let stages = store.sleep?.stages {
+                        Text(language.ui("核心睡眠 %@ 分钟 · 深睡 %@ 分钟 · REM %@ 分钟", Int(stages.coreMinutes.rounded()), Int(stages.deepMinutes.rounded()), Int(stages.remMinutes.rounded())))
+                            .font(.footnote)
+                    }
+                }
+                .padding(.top, 12)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack {
-                        Text(dimension.title).font(.subheadline.weight(.semibold))
+                        Text(dimension.title(in: language)).font(.subheadline.weight(.semibold))
                         Spacer(minLength: 8)
                         dimensionResult(dimension)
                     }
-                    .font(.subheadline)
+                    if store.mockProfile == .pitchDemo, let detail = pitchDetail(for: dimension) {
+                        Text(detail).font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
-                .tint(ink)
-                .padding(16)
-                .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 18))
+                .font(.subheadline)
             }
+            .tint(ink)
+            .padding(store.mockProfile == .pitchDemo ? 10 : 16)
+            .background(ink.opacity(palette.cardOpacity), in: RoundedRectangle(cornerRadius: 18))
+        }
+    }
+
+    private func pitchDetail(for dimension: AreyouokCore.Dimension) -> String? {
+        let metric: Metric
+        switch dimension {
+        case .nightVitals: metric = .hrvRMSSD
+        case .sleep: metric = .sleepMinutes
+        case .daytime: metric = .heartRate
+        }
+        guard let evidence = store.snapshot.evidence.first(where: { $0.dimension == dimension && $0.metric == metric }),
+              let value = evidence.value else { return nil }
+        switch dimension {
+        case .nightVitals:
+            guard let center = evidence.baseline.center else { return nil }
+            return language.ui("夜间 HRV %@ ms · 个人基线 %@ ms", Int(value.rounded()), Int(center.rounded()))
+        case .sleep:
+            return language.ui("昨晚睡了 %@ 小时", (value / 60).formatted(.number.locale(language.locale).precision(.fractionLength(0...1))))
+        case .daytime:
+            guard let time = evidence.sampledAt else { return nil }
+            return language.ui("心率 %@ 次/分 · %@采样", Int(value.rounded()), ageLabel(store.snapshot.assessedAt.timeIntervalSince(time)))
         }
     }
 
@@ -278,12 +305,12 @@ struct DashboardView: View {
     @ViewBuilder private func dimensionResult(_ dimension: AreyouokCore.Dimension) -> some View {
         if let score = store.snapshot.presentationValue(for: dimension) {
             let weight = store.snapshot.effectiveWeights[dimension, default: 0]
-                .formatted(.percent.precision(.fractionLength(0...1)))
-            Text("\(Int(score.rounded())) 分 · \(weight)")
+                .formatted(.percent.locale(language.locale).precision(.fractionLength(0...1)))
+            Text(language.ui("%@ 分 · %@", Int(score.rounded()), weight))
                 .font(.footnote.monospacedDigit())
-                .accessibilityLabel("\(Int(score.rounded())) 分，生效权重 \(weight)")
+                .accessibilityLabel(language.ui("%@ 分，生效权重 %@", Int(score.rounded()), weight))
         } else {
-            Text("依据不足").font(.footnote)
+            Text(language.ui("依据不足")).font(.footnote)
         }
     }
 
@@ -298,7 +325,7 @@ struct DashboardView: View {
 
     private func evidenceHeader(_ evidence: MetricEvidence) -> some View {
         let isCapped = evidence.dimension == .daytime && evidence.scoreChange > 0 && store.snapshot.nightGate.isActive
-        let impact = isCapped ? "恢复偏佳 · 受夜间门控限制" : evidence.impact.title
+        let impact = isCapped ? language.ui("恢复偏佳 · 受夜间门控限制") : evidence.impact.title(in: language)
         return VStack(alignment: .leading, spacing: 4) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -324,12 +351,12 @@ struct DashboardView: View {
     }
 
     private func evidenceName(_ evidence: MetricEvidence) -> Text {
-        Text(evidence.source == .quickCheck ? "即时检测 · 心率" : evidence.metric.title)
+        Text(evidence.source == .quickCheck ? language.ui("即时检测 · 心率") : evidence.metric.title(in: language))
     }
 
     private func evidenceValue(_ evidence: MetricEvidence) -> Text {
         guard let value = evidence.value else { return Text("—") }
-        return Text("\(value.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit)")
+        return Text("\(value.formatted(.number.locale(language.locale).precision(.fractionLength(0...2)))) \(evidence.metric.unit(in: language))")
             .monospacedDigit()
     }
 
@@ -339,60 +366,60 @@ struct DashboardView: View {
             if evidence.dimension == .daytime, let start = evidence.windowStart, let end = evidence.sampledAt {
                 if evidence.source == .samples {
                     let minutes = Int(end.timeIntervalSince(start) / 60)
-                    let windows = evidence.windowCount > 0 ? " · \(evidence.windowCount) 个五分钟窗口" : ""
-                    Text("覆盖 \(minutes) 分钟 · \(evidence.sampleCount) 个读数\(windows)")
+                    let windows = evidence.windowCount > 0 ? language.ui(" · %@ 个五分钟窗口", evidence.windowCount) : ""
+                    Text(language.ui("覆盖 %@ 分钟 · %@ 个读数%@", minutes, evidence.sampleCount, windows))
                 }
                 if evidence.influence > 0 {
-                    if evidence.isSpikeSuppressed { Text("短时波动已平滑") }
+                    if evidence.isSpikeSuppressed { Text(language.ui("短时波动已平滑")) }
                     if evidence.metric == .hrvSDNN {
                         let rmssd = store.snapshot.evidence.first { $0.dimension == .daytime && $0.metric == .hrvRMSSD }
-                        Text(rmssd.map { $0.influence > 0 } == true ? "RMSSD 新鲜度下降，SDNN 平滑接续" : "暂无可用日内 RMSSD，采用 SDNN")
+                        Text(rmssd.map { $0.influence > 0 } == true ? language.ui("RMSSD 新鲜度下降，SDNN 平滑接续") : language.ui("暂无可用日内 RMSSD，采用 SDNN"))
                     }
                 }
             }
             if evidence.dimension == .nightVitals, evidence.sampleCount > 0 {
-                if evidence.metric == .hrvSDNN, evidence.influence > 0 { Text("本夜未读到可用 RMSSD，采用 SDNN") }
+                if evidence.metric == .hrvSDNN, evidence.influence > 0 { Text(language.ui("本夜未读到可用 RMSSD，采用 SDNN")) }
                 if evidence.metric == .restingHeartRate {
-                    Text("日级中位数 · 共 \(evidence.sampleCount) 个样本")
+                    Text(language.ui("日级中位数 · 共 %@ 个样本", evidence.sampleCount))
                 } else if evidence.hrvWindowCount > 0 {
-                    let window = evidence.estimatedNight ? "估算夜间窗口" : "整夜对数中位数"
-                    Text("\(window) · \(evidence.sampleCount) 个读数 · \(evidence.hrvWindowCount) 个五分钟窗口")
+                    let window = evidence.estimatedNight ? language.ui("估算夜间窗口") : language.ui("整夜对数中位数")
+                    Text(language.ui("%@ · %@ 个读数 · %@ 个五分钟窗口", window, evidence.sampleCount, evidence.hrvWindowCount))
                 } else {
-                    let window = evidence.estimatedNight ? "估算夜间窗口 · 中位数" : "整夜中位数"
-                    Text("\(window) · 共 \(evidence.sampleCount) 个样本")
+                    let window = evidence.estimatedNight ? language.ui("估算夜间窗口 · 中位数") : language.ui("整夜中位数")
+                    Text(language.ui("%@ · 共 %@ 个样本", window, evidence.sampleCount))
                 }
             }
             if let date = evidence.sampledAt {
                 let relative = store.snapshot.assessedAt.timeIntervalSince(date)
-                let status = evidence.freshness == .stale && evidence.influence == 0 ? "已过期" : evidence.freshness.title
-                Text("\(status) · \(date.formatted(date: .abbreviated, time: .shortened)) · \(ageLabel(relative))")
+                let status = evidence.freshness == .stale && evidence.influence == 0 ? language.ui("已过期") : evidence.freshness.title(in: language)
+                Text("\(status) · \(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: language.locale))) · \(ageLabel(relative))")
             } else {
-                Text("暂无样本")
+                Text(language.ui("暂无样本"))
             }
             if let center = baseline.center {
-                Text("基线 \(center.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit)")
+                Text(language.ui("基线 %@ %@", center.formatted(.number.locale(language.locale).precision(.fractionLength(0...2))), evidence.metric.unit(in: language)))
             }
             if baseline.isDrifted, let personal = baseline.personalCenter {
-                Text("个人中位数 \(personal.formatted(.number.precision(.fractionLength(0...2)))) \(evidence.metric.unit) · 已校正基线漂移")
+                Text(language.ui("个人中位数 %@ %@ · 已校正基线漂移", personal.formatted(.number.locale(language.locale).precision(.fractionLength(0...2))), evidence.metric.unit(in: language)))
             }
             if let deviation = evidence.deviation {
-                Text("偏离基线 \(deviation.formatted(.number.precision(.fractionLength(1)))) 个波动尺度")
+                Text(language.ui("偏离基线 %@ 个波动尺度", deviation.formatted(.number.locale(language.locale).precision(.fractionLength(1)))))
             }
-            if let note = baseline.progressNote { Text(note) }
+            if let note = baseline.progressNote(in: language) { Text(note) }
         }
         .font(.footnote)
     }
 
     private func ageLabel(_ age: TimeInterval) -> String {
         let minutes = max(0, Int(age / 60))
-        if minutes == 0 { return "不到 1 分钟前" }
-        if minutes < 60 { return "\(minutes) 分钟前" }
-        if minutes < 1440 { return "\(minutes / 60) 小时前" }
-        return "\(minutes / 1440) 天前"
+        if minutes == 0 { return language.ui("不到 1 分钟前") }
+        if minutes < 60 { return language.ui("%@ 分钟前", minutes) }
+        if minutes < 1440 { return language.ui("%@ 小时前", minutes / 60) }
+        return language.ui("%@ 天前", minutes / 1440)
     }
 
     private func signedPoints(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...1)).sign(strategy: .always(includingZero: false)))
+        value.formatted(.number.locale(language.locale).precision(.fractionLength(0...1)).sign(strategy: .always(includingZero: false)))
     }
 }
 
@@ -430,96 +457,27 @@ struct SafetyAlertView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(Color(red: 0.33, green: 0.09, blue: 0.06))
-        .background(Color(red: 1, green: 0.87, blue: 0.79), in: RoundedRectangle(cornerRadius: 18))
+        .background(Color(red: 1, green: 0.85, blue: 0.84), in: RoundedRectangle(cornerRadius: 18))
     }
 }
 
 extension AssessmentStore.HealthStatus {
-    var message: String? {
+    func message(in language: AppLanguage) -> String? {
         switch self {
-        case .needsPermission: "连接苹果健康后，就能在手机上计算活力分。"
-        case .unavailable: "这台设备的 HealthKit 不可用。可在设置中试用模拟数据。"
-        case .reading: "正在读取健康样本…"
+        case .needsPermission: language.ui("连接苹果健康后，就能在手机上计算活力分。")
+        case .unavailable: language.ui("这台设备的 HealthKit 不可用。可在设置中试用模拟数据。")
+        case .reading: language.ui("正在读取健康样本…")
         case .ready: nil
-        case .protectedData: "健康数据暂时受保护。解锁后会补读。"
-        case .failed: "暂时无法读取健康数据。可以下拉重试，或在设置中检查权限。"
+        case .protectedData: language.ui("健康数据暂时受保护。解锁后会补读。")
+        case .failed: language.ui("暂时无法读取健康数据。可以下拉重试，或在设置中检查权限。")
         }
     }
 }
 
-extension VitalityLevel {
-    var title: String {
-        switch self {
-        case .peak: "活力充沛"
-        case .good: "状态良好"
-        case .moderate: "精力一般"
-        case .rest: "需要休息"
-        }
-    }
-}
 
-extension AreyouokCore.Dimension {
-    var title: String {
-        switch self {
-        case .sleep: "睡眠恢复"
-        case .nightVitals: "夜间生命体征"
-        case .daytime: "日内状态"
-        }
-    }
-}
 
-extension Freshness {
-    var title: String {
-        switch self {
-        case .realtime: "实时"
-        case .recent: "近期"
-        case .stale: "较早"
-        case .overnight: "夜间"
-        case .daily: "日级记录"
-        case .missing: "暂无"
-        }
-    }
-}
 
-private extension MetricEvidence.Impact {
-    var title: String {
-        switch self {
-        case .favorable: "恢复偏佳 · 加分"
-        case .neutral: "正常范围内"
-        case .mild: "轻度偏离 · 扣分"
-        case .marked: "明显偏离 · 扣分"
-        case .noBonus: "该方向未计加减分"
-        case .unavailable: "依据不足"
-        }
-    }
-}
 
-extension Metric {
-    var title: String {
-        switch self {
-        case .sleepMinutes: "睡眠时长"
-        case .awakeMinutes: "夜间觉醒"
-        case .restingHeartRate: "日级静息心率"
-        case .respiratoryRate: "呼吸频率"
-        case .oxygenPercent: "血氧饱和度"
-        case .wristTemperature: "睡眠手腕温度"
-        case .heartRate: "心率"
-        case .hrvSDNN: "HRV · SDNN"
-        case .hrvRMSSD: "HRV · RMSSD"
-        }
-    }
-
-    var unit: String {
-        switch self {
-        case .sleepMinutes, .awakeMinutes: "分钟"
-        case .restingHeartRate, .heartRate: "次/分钟"
-        case .respiratoryRate: "次/分钟"
-        case .oxygenPercent: "%"
-        case .wristTemperature: "°C"
-        case .hrvSDNN, .hrvRMSSD: "毫秒"
-        }
-    }
-}
 
 private struct OrbitParticles: View {
     let score: Int?

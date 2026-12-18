@@ -10,12 +10,12 @@ private actor Provider: MetricsAnalysisProvider, ImprovementPlanProvider {
     private(set) var calls = 0
     private(set) var windowDays: Int?
 
-    func metricsResponse(for summary: AdvisorSummary) -> String {
+    func metricsResponse(for summary: AdvisorSummary, language: AppLanguage) -> String {
         calls += 1
         return Self.analysis
     }
 
-    func planResponse(for summary: AdvisorSummary, horizon: ImprovementPlanHorizon, trend: TrendSummary?) -> String {
+    func planResponse(for summary: AdvisorSummary, horizon: ImprovementPlanHorizon, trend: TrendSummary?, language: AppLanguage) -> String {
         calls += 1
         windowDays = trend?.windowDays
         return Self.plan(horizon)
@@ -31,12 +31,12 @@ private actor Provider: MetricsAnalysisProvider, ImprovementPlanProvider {
 }
 
 private struct CancelledProvider: MetricsAnalysisProvider, ImprovementPlanProvider {
-    func metricsResponse(for summary: AdvisorSummary) async throws -> String {
+    func metricsResponse(for summary: AdvisorSummary, language: AppLanguage) async throws -> String {
         withUnsafeCurrentTask { $0?.cancel() }
         return Provider.analysis
     }
 
-    func planResponse(for summary: AdvisorSummary, horizon: ImprovementPlanHorizon, trend: TrendSummary?) async throws -> String {
+    func planResponse(for summary: AdvisorSummary, horizon: ImprovementPlanHorizon, trend: TrendSummary?, language: AppLanguage) async throws -> String {
         withUnsafeCurrentTask { $0?.cancel() }
         return Provider.plan(horizon)
     }

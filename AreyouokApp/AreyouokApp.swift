@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AreyouokCore
 
 @main
 struct AreyouokApp: App {
@@ -9,6 +10,8 @@ struct AreyouokApp: App {
     var body: some Scene {
         WindowGroup {
             RootTabView(store: refresh.assessment)
+                .environment(\.appLanguage, refresh.assessment.language)
+                .environment(\.locale, refresh.assessment.language.locale)
                 .task(id: scenePhase) {
                     if scenePhase == .active {
                         refresh.assessment.startObservingIfNeeded()
@@ -30,4 +33,8 @@ struct AreyouokApp: App {
                 }
         }
     }
+}
+
+extension EnvironmentValues {
+    @Entry var appLanguage: AppLanguage = .zhHans
 }

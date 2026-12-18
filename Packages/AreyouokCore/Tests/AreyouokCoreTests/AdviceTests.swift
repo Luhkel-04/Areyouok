@@ -11,7 +11,7 @@ private actor Provider: VitalityAdvisorProvider {
     var receivedSummary: AdvisorSummary?
     let output: Result<String, URLError>
     init(_ output: Result<String, URLError>) { self.output = output }
-    func response(for summary: AdvisorSummary) async throws -> String {
+    func response(for summary: AdvisorSummary, language: AppLanguage) async throws -> String {
         calls += 1
         receivedSummary = summary
         return try output.get()

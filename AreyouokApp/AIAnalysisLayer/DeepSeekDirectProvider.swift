@@ -7,29 +7,29 @@ struct DeepSeekDirectProvider: VitalityAdvisorProvider, DecisionAdvisorProvider,
     let model: String
     let apiKey: String
 
-    func response(for summary: AdvisorSummary) async throws -> String {
-        try await send(prompt: AdvisorPrompt.build(summary), maxTokens: 768,
-                       systemPrompt: summary.feeling == .unreported ? nil : HealthCommunicationStyle.systemPrompt)
+    func response(for summary: AdvisorSummary, language: AppLanguage) async throws -> String {
+        try await send(prompt: AdvisorPrompt.build(summary, language: language), maxTokens: 768,
+                       systemPrompt: summary.feeling == .unreported ? nil : HealthCommunicationStyle.systemPrompt(in: language))
     }
 
-    func response(for summary: AdvisorSummary, question: String) async throws -> String {
-        try await send(prompt: DecisionPrompt.build(summary: summary, question: question), maxTokens: 384)
+    func response(for summary: AdvisorSummary, question: String, language: AppLanguage) async throws -> String {
+        try await send(prompt: DecisionPrompt.build(summary: summary, question: question, language: language), maxTokens: 384, systemPrompt: HealthCommunicationStyle.systemPrompt(in: language))
     }
 
-    func response(for summary: TrendSummary) async throws -> String {
-        try await send(prompt: TrendPrompt.build(summary), maxTokens: 768)
+    func response(for summary: TrendSummary, language: AppLanguage) async throws -> String {
+        try await send(prompt: TrendPrompt.build(summary, language: language), maxTokens: 768, systemPrompt: HealthCommunicationStyle.systemPrompt(in: language))
     }
 
-    func metricsResponse(for summary: AdvisorSummary) async throws -> String {
-        try await send(prompt: MetricsAnalysisPrompt.build(summary), maxTokens: 768)
+    func metricsResponse(for summary: AdvisorSummary, language: AppLanguage) async throws -> String {
+        try await send(prompt: MetricsAnalysisPrompt.build(summary, language: language), maxTokens: 768, systemPrompt: HealthCommunicationStyle.systemPrompt(in: language))
     }
 
-    func planResponse(for summary: AdvisorSummary, horizon: ImprovementPlanHorizon, trend: TrendSummary?) async throws -> String {
-        try await send(prompt: ImprovementPlanPrompt.build(summary: summary, horizon: horizon, trend: trend), maxTokens: 1024)
+    func planResponse(for summary: AdvisorSummary, horizon: ImprovementPlanHorizon, trend: TrendSummary?, language: AppLanguage) async throws -> String {
+        try await send(prompt: ImprovementPlanPrompt.build(summary: summary, horizon: horizon, trend: trend, language: language), maxTokens: 1024, systemPrompt: HealthCommunicationStyle.systemPrompt(in: language))
     }
 
     private func send(prompt: String, maxTokens: Int,
-                      systemPrompt: String? = HealthCommunicationStyle.systemPrompt) async throws -> String {
+                      systemPrompt: String?) async throws -> String {
         try Task.checkCancellation()
         var messages: [CompletionRequest.Message] = []
         if let systemPrompt {
@@ -93,13 +93,15 @@ struct DeepSeekDirectProvider: VitalityAdvisorProvider, DecisionAdvisorProvider,
 enum DeepSeekError: LocalizedError {
     case authentication, insufficientBalance, rateLimited, http(Int), invalidReply
 
-    var errorDescription: String? {
+    var errorDescription: String? { message(in: .zhHans) }
+
+    func message(in language: AppLanguage) -> String? {
         switch self {
-        case .authentication: "DeepSeek 未通过身份验证，请检查 API Key 和服务地址。"
-        case .insufficientBalance: "DeepSeek 余额不足。"
-        case .rateLimited: "DeepSeek 请求频率受限，请稍后再试。"
-        case .http(let status): "分析服务返回 HTTP \(status)。"
-        case .invalidReply: "分析服务的返回格式无法读取。"
+        case .authentication: language.ui("DeepSeek 未通过身份验证，请检查 API Key 和服务地址。")
+        case .insufficientBalance: language.ui("DeepSeek 余额不足。")
+        case .rateLimited: language.ui("DeepSeek 请求频率受限，请稍后再试。")
+        case .http(let status): language.ui("分析服务返回 HTTP %@。", status)
+        case .invalidReply: language.ui("分析服务的返回格式无法读取。")
         }
     }
 }

@@ -45,6 +45,18 @@ final class AssessmentStore {
         }
     }
 
+    private(set) var language: AppLanguage
+
+    func setLanguage(_ selection: AppLanguage) {
+        guard selection != language else { return }
+        language = selection
+        defaults.set(selection.rawValue, forKey: "appLanguage")
+        clearDecision()
+        cancelAssistantRequests()
+        cancelTrendReviews()
+        cancelAdvice()
+    }
+
     private(set) var snapshot: VitalitySnapshot
     private(set) var baseline: PersonalBaseline
     private(set) var sleep: SleepEpisode?
@@ -107,6 +119,7 @@ final class AssessmentStore {
     @ObservationIgnored private var observationTask: Task<Void, Never>?
 
     init() {
+        language = UserDefaults.standard.string(forKey: "appLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .zhHans
         let now = Date()
         let calendar = Calendar.current
         let preferences = UserDefaults.standard.data(forKey: "profilePreferences")
@@ -149,7 +162,9 @@ final class AssessmentStore {
         let daily = recent.records.compactMap { SyncedDailyScore(date: $0.date, score: $0.score) }
         let checks = history.checks.sorted { $0.date > $1.date }.prefix(14).map(SyncedCheckRecord.init)
         let review = mockProfile == nil && settings.allowsSending && check?.feeling != .unwell
-            ? history.trendReviews?[7].map { SyncedTrendReview($0.insight) } : nil
+            ? history.trendReviews?[7].flatMap { review in
+                (review.language ?? .zhHans) == .zhHans ? SyncedTrendReview(review.insight) : nil
+            } : nil
         let state = PhoneState(profile: userProfile, check: check, advice: advice,
                                history: SyncedHistory(daily: daily, checks: checks, review: review),
                                assessment: assessment, baseline: assessment == nil ? nil : baseline,
@@ -271,20 +286,21 @@ final class AssessmentStore {
     }
 
     var advice: VitalityAdvice {
-        SafetyGuardrail.alert(for: snapshot.feeling) ?? cloudAdvice ?? LocalAdvisor.advice(for: snapshot)
+        SafetyGuardrail.alert(for: snapshot.feeling, language: language) ?? cloudAdvice ?? LocalAdvisor.advice(for: snapshot, language: language)
     }
 
     var decisionUnavailableMessage: String? {
-        if mockProfile != nil { return "请前往设置关闭模拟数据。" }
-        if !settings.allowsSending || !settings.allowsSendingUserInput { return "请前往设置开启两项 AI 发送授权。" }
-        if !hasAdvisorKey { return "请前往设置填写 API Key。" }
+        if mockProfile == .pitchDemo { return nil }
+        if mockProfile != nil { return language.ui("请前往设置关闭模拟数据。") }
+        if !settings.allowsSending || !settings.allowsSendingUserInput { return language.ui("请前往设置开启两项 AI 发送授权。") }
+        if !hasAdvisorKey { return language.ui("请前往设置填写 API Key。") }
         return nil
     }
 
     var trendReviewUnavailableMessage: String? {
-        if mockProfile != nil { return "模拟数据仅用于本机预览，关闭后可复盘实际记录。" }
-        if !settings.allowsSending { return TrendError.consentRequired.errorDescription }
-        if !hasAdvisorKey { return "请前往设置填写 API Key。" }
+        if mockProfile != nil { return language.ui("模拟数据仅用于本机预览，关闭后可复盘实际记录。") }
+        if !settings.allowsSending { return TrendError.consentRequired.message(in: language) }
+        if !hasAdvisorKey { return language.ui("请前往设置填写 API Key。") }
         return nil
     }
 
@@ -308,7 +324,7 @@ final class AssessmentStore {
     }
 
     func cachedTrendReview(for days: Int) -> CachedTrendReview? {
-        guard mockProfile == nil, SafetyGuardrail.alert(for: snapshot.feeling) == nil else { return nil }
+        guard mockProfile == nil, SafetyGuardrail.alert(for: snapshot.feeling, language: language) == nil else { return nil }
         return history.trendReviews?[days]
     }
 
@@ -582,41 +598,54 @@ final class AssessmentStore {
     }
 
     func askDecision(_ question: String) {
+        let language = self.language
         let question = DecisionPrompt.normalizedQuestion(question)
         guard !question.isEmpty else { return }
         clearDecision()
-        guard mockProfile == nil, SafetyGuardrail.alert(for: snapshot.feeling) == nil, snapshot.score != nil,
-              settings.allowsSending, settings.allowsSendingUserInput,
+        guard SafetyGuardrail.alert(for: snapshot.feeling, language: language) == nil, snapshot.score != nil,
               UIApplication.shared.applicationState == .active,
               UIApplication.shared.isProtectedDataAvailable else { return }
 
-        let provider: DeepSeekDirectProvider
-        do {
-            guard let configured = try settings.provider() else {
-                hasAdvisorKey = false
+        let input = snapshot
+        let evaluate: () async throws -> DecisionAdvice
+        if mockProfile == .pitchDemo {
+            evaluate = {
+                try await Task.sleep(for: .milliseconds(400))
+                return DecisionAdvice(verdict: .modify,
+                                      reason: language.ui("昨晚只睡了 5 个半小时，夜间 HRV 低于个人基线，近期运动还有轻度残余负荷。今天先缓一缓，跳过 10 公里配速跑。"),
+                                      suggestion: language.ui("中午改为 20 分钟轻松恢复跑，或做些拉伸。今晚早点睡，给身体留足恢复时间。"),
+                                      cautionLevel: .paceDown)
+            }
+        } else {
+            guard mockProfile == nil, settings.allowsSending, settings.allowsSendingUserInput else { return }
+            do {
+                guard let provider = try settings.provider() else {
+                    hasAdvisorKey = false
+                    return
+                }
+                let consent = AdvisorConsent(granted: settings.allowsSending)
+                let allowsInput = settings.allowsSendingUserInput
+                evaluate = {
+                    try await DecisionService.evaluate(input, question: question, provider: provider,
+                                                       consent: consent, allowsSendingUserInput: allowsInput, language: language)
+                }
+            } catch {
+                decisionState = .failed(requestMessage(for: error))
                 return
             }
-            provider = configured
-        } catch {
-            decisionState = .failed(error.localizedDescription)
-            return
         }
 
         let id = decisionID
-        let input = snapshot
-        let consent = AdvisorConsent(granted: settings.allowsSending)
-        let allowsSendingUserInput = settings.allowsSendingUserInput
         decisionSnapshot = input
         decisionState = .loading(question: question)
         decisionTask = Task { [weak self] in
             let result: Result<DecisionAdvice, Error>
             do {
-                result = .success(try await DecisionService.evaluate(input, question: question, provider: provider,
-                                                                    consent: consent, allowsSendingUserInput: allowsSendingUserInput))
+                result = .success(try await evaluate())
             } catch {
                 result = .failure(error)
             }
-            guard let self, decisionID == id, !Task.isCancelled else { return }
+            guard let self, language == self.language, decisionID == id, !Task.isCancelled else { return }
             decisionTask = nil
             guard canApplyDecision(from: input, to: snapshot), UIApplication.shared.isProtectedDataAvailable else {
                 clearDecision()
@@ -625,9 +654,9 @@ final class AssessmentStore {
             switch result {
             case .success(let advice):
                 decisionState = .loaded(question: question, advice: advice)
-                addInboxRecord(.init(scoreAtCreation: input.score, payload: .decision(question: question, advice: advice)))
+                addInboxRecord(.init(scoreAtCreation: input.score, payload: .decision(question: question, advice: advice), language: language))
             case .failure(let error):
-                decisionState = .failed((error as? DecisionError)?.localizedDescription ?? requestMessage(for: error))
+                decisionState = .failed((error as? DecisionError)?.message(in: language) ?? requestMessage(for: error))
             }
         }
     }
@@ -676,9 +705,9 @@ final class AssessmentStore {
     }
 
     var assistantUnavailableMessage: String? {
-        if mockProfile != nil { return "请前往设置关闭模拟数据。" }
-        if !settings.allowsSending { return MetricsAnalysisError.consentRequired.errorDescription }
-        if !hasAdvisorKey { return "请前往设置填写 API Key。" }
+        if mockProfile != nil { return language.ui("请前往设置关闭模拟数据。") }
+        if !settings.allowsSending { return MetricsAnalysisError.consentRequired.message(in: language) }
+        if !hasAdvisorKey { return language.ui("请前往设置填写 API Key。") }
         return nil
     }
 
@@ -689,8 +718,9 @@ final class AssessmentStore {
     }
 
     func generate(_ request: AssistantRequest) {
+        let language = self.language
         guard assistantTasks[request] == nil, assistantUnavailableMessage == nil, snapshot.score != nil,
-              SafetyGuardrail.alert(for: snapshot.feeling) == nil,
+              SafetyGuardrail.alert(for: snapshot.feeling, language: language) == nil,
               UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable else { return }
 
         let provider: DeepSeekDirectProvider
@@ -701,14 +731,14 @@ final class AssessmentStore {
             }
             provider = configured
         } catch {
-            assistantStates[request] = .failed(error.localizedDescription)
+            assistantStates[request] = .failed(requestMessage(for: error))
             return
         }
 
         let trend: TrendSummary?
         if case .longTerm(let days) = request {
             loadHistoryIfNeeded()
-            trend = trendWindow(days: days).summary(checks: selfChecks)
+            trend = trendWindow(days: days).summary(checks: selfChecks, language: language)
         } else { trend = nil }
 
         let id = UUID()
@@ -721,18 +751,18 @@ final class AssessmentStore {
             do {
                 switch request {
                 case .metricsAnalysis:
-                    let analysis = try await MetricsAnalysisService.evaluate(input, provider: provider, consent: consent)
+                    let analysis = try await MetricsAnalysisService.evaluate(input, provider: provider, consent: consent, language: language)
                     result = .success(.metricsAnalysis(result: analysis))
                 case .shortTerm, .longTerm:
                     let horizon: ImprovementPlanHorizon = request == .shortTerm ? .shortTerm : .longTerm
                     let plan = try await ImprovementPlanService.evaluate(input, horizon: horizon, trend: trend,
-                                                                         provider: provider, consent: consent)
+                                                                         provider: provider, consent: consent, language: language)
                     result = .success(.improvementPlan(plan: plan, windowDays: trend?.windowDays))
                 }
             } catch {
                 result = .failure(error)
             }
-            guard let self, assistantTasks[request]?.id == id, !Task.isCancelled else { return }
+            guard let self, language == self.language, assistantTasks[request]?.id == id, !Task.isCancelled else { return }
             assistantTasks[request] = nil
             guard assistantUnavailableMessage == nil, canApplyDecision(from: input, to: snapshot),
                   UIApplication.shared.isProtectedDataAvailable else {
@@ -742,10 +772,10 @@ final class AssessmentStore {
             switch result {
             case .success(let payload):
                 assistantStates[request] = .loaded(payload)
-                addInboxRecord(.init(scoreAtCreation: input.score, payload: payload))
+                addInboxRecord(.init(scoreAtCreation: input.score, payload: payload, language: language))
             case .failure(let error):
-                assistantStates[request] = .failed((error as? MetricsAnalysisError)?.localizedDescription
-                    ?? (error as? ImprovementPlanError)?.localizedDescription ?? requestMessage(for: error))
+                assistantStates[request] = .failed((error as? MetricsAnalysisError)?.message(in: language)
+                    ?? (error as? ImprovementPlanError)?.message(in: language) ?? requestMessage(for: error))
             }
         }
         assistantTasks[request] = (id, task)
@@ -765,8 +795,9 @@ final class AssessmentStore {
     }
 
     func generateTrendReview(days: Int) {
+        let language = self.language
         guard days == 7 || days == 14, trendReviewTasks[days] == nil, mockProfile == nil,
-              SafetyGuardrail.alert(for: snapshot.feeling) == nil, settings.allowsSending,
+              SafetyGuardrail.alert(for: snapshot.feeling, language: language) == nil, settings.allowsSending,
               UIApplication.shared.applicationState == .active,
               UIApplication.shared.isProtectedDataAvailable else { return }
 
@@ -782,36 +813,36 @@ final class AssessmentStore {
             }
             provider = configured
         } catch {
-            trendReviewStatuses[days] = .failed(error.localizedDescription)
+            trendReviewStatuses[days] = .failed(requestMessage(for: error))
             return
         }
 
         let id = UUID()
-        let summary = window.summary(checks: selfChecks)
+        let summary = window.summary(checks: selfChecks, language: language)
         let consent = AdvisorConsent(granted: settings.allowsSending)
         trendReviewStatuses[days] = .loading
         let task = Task { [weak self] in
             let result: Result<TrendInsight, Error>
             do {
-                result = .success(try await TrendService.evaluate(summary, provider: provider, consent: consent))
+                result = .success(try await TrendService.evaluate(summary, provider: provider, consent: consent, language: language))
             } catch {
                 result = .failure(error)
             }
-            guard let self, trendReviewTasks[days]?.id == id, !Task.isCancelled else { return }
+            guard let self, language == self.language, trendReviewTasks[days]?.id == id, !Task.isCancelled else { return }
             trendReviewTasks[days] = nil
             trendReviewStatuses[days] = nil
-            guard mockProfile == nil, SafetyGuardrail.alert(for: snapshot.feeling) == nil, settings.allowsSending,
+            guard mockProfile == nil, SafetyGuardrail.alert(for: snapshot.feeling, language: language) == nil, settings.allowsSending,
                   UIApplication.shared.isProtectedDataAvailable else { return }
             switch result {
             case .success(let insight):
                 let now = Date()
-                let review = CachedTrendReview(windowDays: days, generatedAt: now, latestDailyDate: latestDate, insight: insight)
+                let review = CachedTrendReview(windowDays: days, generatedAt: now, latestDailyDate: latestDate, insight: insight, language: language)
                 var reviews = history.trendReviews ?? [:]
                 reviews[days] = review
                 history.trendReviews = reviews
                 saveHistory(at: now)
             case .failure(let error):
-                trendReviewStatuses[days] = .failed((error as? TrendError)?.localizedDescription ?? requestMessage(for: error))
+                trendReviewStatuses[days] = .failed((error as? TrendError)?.message(in: language) ?? requestMessage(for: error))
             }
         }
         trendReviewTasks[days] = (id, task)
@@ -828,7 +859,7 @@ final class AssessmentStore {
         hasAdvisorKey = endpoint.flatMap { try? AdvisorKeychain.read(for: $0) } != nil
         if !hasAdvisorKey, !assistantStates.isEmpty { cancelAssistantRequests() }
         if !hasAdvisorKey, advisedSnapshot != nil { cancelAdvice() }
-        if !hasAdvisorKey, decisionSnapshot != nil { clearDecision() }
+        if !hasAdvisorKey, mockProfile != .pitchDemo, decisionSnapshot != nil { clearDecision() }
         if !hasAdvisorKey, !trendReviewTasks.isEmpty { cancelTrendReviews() }
     }
 
@@ -857,8 +888,9 @@ final class AssessmentStore {
 
     private func loadAndAssess(id: UUID) async -> Bool {
         guard healthTaskID == id, !Task.isCancelled else { return false }
-        let now = Date()
         let calendar = Calendar.current
+        let date = Date()
+        let now = mockProfile?.assessmentTime(on: date, calendar: calendar) ?? date
         let result: HealthData
         if let profile = mockProfile {
             result = MockHealthDataSource.load(profile, at: now, calendar: calendar)
@@ -928,10 +960,13 @@ final class AssessmentStore {
         }
     }
 
-    private func updateAssessment(at now: Date = Date(), calendar: Calendar = .current) {
+    private var scoringProfile: UserProfile { mockProfile == .pitchDemo ? .default : userProfile }
+
+    private func updateAssessment(at date: Date = Date(), calendar: Calendar = .current) {
+        let now = mockProfile?.assessmentTime(on: date, calendar: calendar) ?? date
         let day = calendar.startOfDay(for: now)
         if baselineDay != day {
-            baseline = PersonalBaselineEngine().build(history: data.samples, profile: userProfile, at: now, calendar: calendar)
+            baseline = PersonalBaselineEngine().build(history: data.samples, profile: scoringProfile, at: now, calendar: calendar)
             baselineDay = day
         }
         let sleep = data.latestSleep(at: now)
@@ -943,7 +978,7 @@ final class AssessmentStore {
                             mainSleep: sleep?.interval, workouts: data.workouts,
                             workoutAge: mockProfile == nil && profilePreferences.ageBand == nil ? healthAge : nil,
                             activityBuckets: data.activityBuckets, dailyBasalEnergyKcal: data.dailyBasalEnergyKcal),
-            baseline: baseline, profile: userProfile, at: now, calendar: calendar
+            baseline: baseline, profile: scoringProfile, at: now, calendar: calendar
         )
         self.sleep = sleep
         snapshot = updated
@@ -989,6 +1024,7 @@ final class AssessmentStore {
     }
 
     private func requestAdvice(recordID: UUID? = nil, userNote: String? = nil, customContext: String? = nil) {
+        let language = self.language
         let explicit = recordID != nil
         guard mockProfile == nil, snapshot.feeling != .unwell, snapshot.score != nil,
               settings.allowsSending, adviceTask == nil, explicit || historyLoaded,
@@ -1014,12 +1050,12 @@ final class AssessmentStore {
         let provider: DeepSeekDirectProvider
         do {
             guard let configured = try settings.provider() else {
-                adviceStatus = .local("请在设置中填写此服务的 API Key。")
+                adviceStatus = .local(language.ui("请在设置中填写此服务的 API Key。"))
                 return
             }
             provider = configured
         } catch {
-            adviceStatus = .local((error as? AdvisorSettingsError)?.errorDescription)
+            adviceStatus = .local((error as? AdvisorSettingsError)?.message(in: language))
             return
         }
 
@@ -1045,8 +1081,8 @@ final class AssessmentStore {
         adviceTask = Task { [weak self] in
             let result = await AdvisorService.evaluate(input, provider: provider, consent: consent,
                                                        userNote: userNote, recentChecks: recentChecks,
-                                                       customContext: customContext, allowsSendingUserInput: allowsSendingUserInput)
-            guard let self, adviceID == id, !Task.isCancelled else { return }
+                                                       customContext: customContext, allowsSendingUserInput: allowsSendingUserInput, language: language)
+            guard let self, language == self.language, adviceID == id, !Task.isCancelled else { return }
             adviceTask = nil
             guard canApplyAdvice(from: input, to: snapshot) else { cancelAdvice(); return }
             switch result.source {
@@ -1057,18 +1093,18 @@ final class AssessmentStore {
                     updateSelfCheck(id: recordID) { $0.tags = tags }
                 }
                 if let recordID {
-                    addInboxRecord(.init(id: recordID, scoreAtCreation: input.score, payload: .interpretation(advice: result.advice)))
+                    addInboxRecord(.init(id: recordID, scoreAtCreation: input.score, payload: .interpretation(advice: result.advice), language: language))
                 }
                 cloudAdvice = result.advice
                 // Free-form activity names can appear verbatim in a provider headline.
-                if customContext == nil && userNote == nil {
+                if language == .zhHans, customContext == nil && userNote == nil {
                     syncedHeadline = SyncedHeadline(advice: result.advice, level: input.level,
                                                     check: history.currentCheck, at: Date())
                 }
                 publishPhoneState()
                 adviceStatus = .remote
             case .invalidResponse:
-                adviceStatus = .local("DeepSeek 返回的解读格式有误。")
+                adviceStatus = .local(language.ui("DeepSeek 返回的解读格式有误。"))
             case .requestFailed(let error):
                 adviceStatus = .local(requestMessage(for: error))
             }
@@ -1076,11 +1112,12 @@ final class AssessmentStore {
     }
 
     private func requestMessage(for error: Error) -> String {
-        if let error = error as? DeepSeekError, let message = error.errorDescription { return message }
+        if let error = error as? AdvisorSettingsError, let message = error.message(in: language) { return message }
+        if let error = error as? DeepSeekError, let message = error.message(in: language) { return message }
         switch (error as? URLError)?.code {
-        case .timedOut: return "DeepSeek 请求超时。"
-        case .notConnectedToInternet, .networkConnectionLost: return "网络连接不可用。"
-        default: return "暂时连不上 DeepSeek。"
+        case .timedOut: return language.ui("DeepSeek 请求超时。")
+        case .notConnectedToInternet, .networkConnectionLost: return language.ui("网络连接不可用。")
+        default: return language.ui("暂时连不上 DeepSeek。")
         }
     }
 
@@ -1140,7 +1177,7 @@ final class AssessmentStore {
                   let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: record.date), to: today).day,
                   (0..<7).contains(days) else { return nil }
             return .init(daysAgo: days, context: record.context, feeling: record.feeling, score: record.score,
-                         tags: record.tags ?? [])
+                         tags: record.tags ?? [], language: self.language)
         }.prefix(14))
     }
 
@@ -1195,7 +1232,7 @@ final class AssessmentStore {
             guard let date = calendar.date(byAdding: .day, value: -index, to: today),
                   let afternoon = calendar.date(bySettingHour: 15, minute: 0, second: 0, of: date) else { return nil }
             let sampledAt = index == 0 ? now : afternoon
-            let baseline = PersonalBaselineEngine().build(history: data.samples, profile: userProfile,
+            let baseline = PersonalBaselineEngine().build(history: data.samples, profile: scoringProfile,
                                                            at: sampledAt, calendar: calendar)
             let result = LocalVitalityEngine.assess(AssessmentInput(samples: data.samples,
                                                                     mainSleep: data.latestSleep(at: sampledAt)?.interval,
@@ -1203,7 +1240,7 @@ final class AssessmentStore {
                                                                     activityBuckets: data.activityBuckets,
                                                                     dailyBasalEnergyKcal: data.dailyBasalEnergyKcal),
                                                     baseline: baseline,
-                                                    profile: userProfile, at: sampledAt, calendar: calendar)
+                                                    profile: scoringProfile, at: sampledAt, calendar: calendar)
             return DailyAssessment(snapshot: result, at: sampledAt)
         }
     }

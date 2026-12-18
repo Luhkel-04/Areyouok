@@ -47,12 +47,14 @@ extension AdvisorSettings {
 enum AdvisorSettingsError: LocalizedError {
     case invalidURL, emptyModel, keychain, invalidKey
 
-    var errorDescription: String? {
+    var errorDescription: String? { message(in: .zhHans) }
+
+    func message(in language: AppLanguage) -> String? {
         switch self {
-        case .invalidURL: "请输入不含账号、查询参数或片段的 HTTPS 地址。"
-        case .emptyModel: "请输入模型名称。"
-        case .keychain: "暂时无法访问系统钥匙串。请解锁设备后重试。"
-        case .invalidKey: "API Key 不能包含空格或换行。"
+        case .invalidURL: language.ui("请输入不含账号、查询参数或片段的 HTTPS 地址。")
+        case .emptyModel: language.ui("请输入模型名称。")
+        case .keychain: language.ui("暂时无法访问系统钥匙串。请解锁设备后重试。")
+        case .invalidKey: language.ui("API Key 不能包含空格或换行。")
         }
     }
 }

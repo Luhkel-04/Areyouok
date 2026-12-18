@@ -20,16 +20,17 @@ public struct AIInboxRecord: Codable, Identifiable, Equatable, Sendable {
             }
         }
 
-        var title: String {
+        func title(in language: AppLanguage) -> String {
             switch self {
             case .interpretation(let advice): advice.headline
             case .decision(let question, _): question
-            case .metricsAnalysis: "三维数据分析"
+            case .metricsAnalysis: language.text("三维数据分析")
             case .improvementPlan(let plan, _): plan.headline
             }
         }
     }
 
+    public let language: AppLanguage?
     public let id: UUID
     public let createdAt: Date
     public let kind: Kind
@@ -38,11 +39,12 @@ public struct AIInboxRecord: Codable, Identifiable, Equatable, Sendable {
     public var isStarred: Bool
     public let payload: Payload
 
-    public init(id: UUID = UUID(), createdAt: Date = Date(), scoreAtCreation: Int?, payload: Payload) {
+    public init(id: UUID = UUID(), createdAt: Date = Date(), scoreAtCreation: Int?, payload: Payload, language: AppLanguage = .zhHans) {
+        self.language = language
         self.id = id
         self.createdAt = createdAt
         self.kind = payload.kind
-        self.title = payload.title
+        self.title = payload.title(in: language)
         self.scoreAtCreation = scoreAtCreation
         self.isStarred = false
         self.payload = payload

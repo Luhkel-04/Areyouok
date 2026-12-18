@@ -47,15 +47,25 @@ struct AIAssistantOverlayView: View {
 }
 
 private struct AIAssistantCard: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     let close: () -> Void
     let openSettings: () -> Void
 
     private enum Module: String, CaseIterable {
-        case check = "当前状态"
-        case decision = "问一问"
-        case metrics = "数据分析"
-        case plan = "改进计划"
+        case check
+        case decision
+        case metrics
+        case plan
+
+        func title(in language: AppLanguage) -> String {
+            switch self {
+            case .check: language.ui("当前状态")
+            case .decision: language.ui("问一问")
+            case .metrics: language.ui("数据分析")
+            case .plan: language.ui("改进计划")
+            }
+        }
     }
 
     @State private var module: Module = .check
@@ -69,7 +79,7 @@ private struct AIAssistantCard: View {
 
     private var palette: SRGBColor { OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0)) }
     private var ink: Color { .primary }
-    private var alert: VitalityAdvice? { SafetyGuardrail.alert(for: store.snapshot.feeling) }
+    private var alert: VitalityAdvice? { SafetyGuardrail.alert(for: store.snapshot.feeling, language: language) }
     private var planRequest: AssessmentStore.AssistantRequest {
         horizon == .shortTerm ? .shortTerm : .longTerm(days: windowDays)
     }
@@ -77,7 +87,7 @@ private struct AIAssistantCard: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label("AI 助手", systemImage: "sparkles")
+                Label(language.ui("AI 助手"), systemImage: "sparkles")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($headingFocused)
@@ -85,7 +95,7 @@ private struct AIAssistantCard: View {
                 Button(action: close) {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
                 }
-                .accessibilityLabel("关闭 AI 助手")
+                .accessibilityLabel(language.ui("关闭 AI 助手"))
             }
             .padding(.leading, 18)
             .padding(.trailing, 6)
@@ -101,7 +111,7 @@ private struct AIAssistantCard: View {
                         case .decision:
                             if store.snapshot.score == nil { missingScore } else { decisionCard }
                         case .metrics:
-                            generationPanel(.metricsAnalysis, state: store.metricsAnalysisState, title: "分析三维数据")
+                            generationPanel(.metricsAnalysis, state: store.metricsAnalysisState, title: language.ui("分析三维数据"))
                         case .plan: planPanel
                         }
                     }
@@ -140,7 +150,7 @@ private struct AIAssistantCard: View {
                     decisionFocused = false
                     module = item
                 } label: {
-                    Text(item.rawValue)
+                    Text(item.title(in: language))
                         .font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .background(.primary.opacity(module == item ? 0.16 : 0.05), in: RoundedRectangle(cornerRadius: 12))
@@ -152,28 +162,28 @@ private struct AIAssistantCard: View {
     }
 
     private var missingScore: some View {
-        Text("目前没有可用活力分。读取健康数据后可再试。").font(.subheadline)
+        Text(language.ui("目前没有可用活力分。读取健康数据后可再试。")).font(.subheadline)
     }
 
     private var planPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("计划类型", selection: $horizon) {
-                Text("短线恢复").tag(ImprovementPlanHorizon.shortTerm)
-                Text("长线规划").tag(ImprovementPlanHorizon.longTerm)
+            Picker(language.ui("计划类型"), selection: $horizon) {
+                Text(language.ui("短线恢复")).tag(ImprovementPlanHorizon.shortTerm)
+                Text(language.ui("长线规划")).tag(ImprovementPlanHorizon.longTerm)
             }
             .pickerStyle(.segmented)
             if horizon == .longTerm {
-                Picker("回顾周期", selection: $windowDays) {
-                    Text("近 7 天").tag(7)
-                    Text("近 14 天").tag(14)
+                Picker(language.ui("回顾周期"), selection: $windowDays) {
+                    Text(language.ui("近 7 天")).tag(7)
+                    Text(language.ui("近 14 天")).tag(14)
                 }
                 let count = store.trendWindow(days: windowDays).records.count
                 if count < TrendSummary.minimumDays {
-                    Text("近 \(windowDays) 天有 \(count) 天有效记录。未满 3 天时，仅提供保守的恢复和记录步骤。")
+                    Text(language.ui("近 %@ 天有 %@ 天有效记录。未满 3 天时，仅提供保守的恢复和记录步骤。", windowDays, count))
                         .font(.footnote)
                 }
             }
-            generationPanel(planRequest, state: store.improvementPlanState(for: planRequest), title: "生成计划")
+            generationPanel(planRequest, state: store.improvementPlanState(for: planRequest), title: language.ui("生成计划"))
         }
     }
 
@@ -187,9 +197,9 @@ private struct AIAssistantCard: View {
         } else {
             if case .loading = state {
                 HStack {
-                    ProgressView("正在生成…")
+                    ProgressView(language.ui("正在生成…"))
                     Spacer()
-                    Button("取消") { store.cancel(request) }
+                    Button(language.ui("取消")) { store.cancel(request) }
                 }
             } else {
                 Button(title) { store.generate(request) }.buttonStyle(.borderedProminent)
@@ -221,7 +231,7 @@ private struct AIAssistantCard: View {
                 }
                 if let insight = store.advice.mismatchInsight, !insight.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("体感与分数有反差").font(.subheadline.weight(.semibold))
+                        Text(language.ui("体感与分数有反差")).font(.subheadline.weight(.semibold))
                         Text(insight).font(.subheadline)
                     }
                     .padding(12)
@@ -235,7 +245,7 @@ private struct AIAssistantCard: View {
                 showingCheck = true
             } label: {
                 HStack {
-                    Text("我现在怎么样？")
+                    Text(language.ui("我现在怎么样？"))
                     Spacer(minLength: 12)
                     Image(systemName: "arrow.up.right")
                 }
@@ -249,7 +259,7 @@ private struct AIAssistantCard: View {
 
             if store.snapshot.feeling != .unwell, let date = store.lastReadAt {
                 Label {
-                    Text("上次读取 \(date.formatted(date: .abbreviated, time: .shortened))")
+                    Text(language.ui("上次读取 %@", date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: language.locale))))
                 } icon: {
                     Image(systemName: "clock")
                 }
@@ -257,7 +267,7 @@ private struct AIAssistantCard: View {
                 .foregroundStyle(ink.opacity(0.70))
             }
             if store.snapshot.suggestsBreathingCheck && store.lastReadAt != nil && store.snapshot.feeling != .unwell {
-                Text("近期没有 HRV 样本。休息时可用 Apple Watch 的「正念 → 呼吸」补采。")
+                Text(language.ui("近期没有 HRV 样本。休息时可用 Apple Watch 的「正念 → 呼吸」补采。"))
                     .font(.footnote)
                     .foregroundStyle(ink.opacity(0.74))
             }
@@ -269,22 +279,26 @@ private struct AIAssistantCard: View {
 
     @ViewBuilder private var adviceStatus: some View {
         if store.isSelfChecking {
-            ProgressView("正在更新本地结果").font(.footnote)
+            ProgressView(language.ui("正在更新本地结果")).font(.footnote)
         } else {
             switch store.adviceStatus {
             case .local(let message):
-                Text(message.map { "本地建议 · \($0)" } ?? "本地建议")
+                Text(message.map { language.ui("本地建议 · %@", $0) } ?? language.ui("本地建议"))
                     .font(.footnote.weight(.semibold))
             case .loading:
-                ProgressView("正在获取 DeepSeek 解读").font(.footnote)
+                ProgressView(language.ui("正在获取 DeepSeek 解读")).font(.footnote)
             case .remote:
-                Label("DeepSeek 解读", systemImage: "sparkles").font(.footnote.weight(.semibold))
+                Label(language.ui("DeepSeek 解读"), systemImage: "sparkles").font(.footnote.weight(.semibold))
             }
         }
     }
 
     private var decisionCard: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if store.mockProfile == .pitchDemo {
+                Label(language.ui("本机路演示例 · 10 公里配速跑"), systemImage: "testtube.2")
+                    .font(.footnote.weight(.semibold))
+            }
             if let message = store.decisionUnavailableMessage {
                 Button(action: openSettings) {
                     Label(message, systemImage: "arrow.up.right")
@@ -292,9 +306,11 @@ private struct AIAssistantCard: View {
                         .font(.subheadline)
                 }
                 .buttonStyle(.plain)
+            } else if store.mockProfile == .pitchDemo, case .loaded = store.decisionState {
+                decisionReply
             } else {
                 HStack {
-                    TextField("输入一句安排", text: Binding(get: { question }, set: {
+                    TextField(language.ui("输入一句安排"), text: Binding(get: { question }, set: {
                         question = String($0.prefix(DecisionPrompt.characterLimit))
                     }))
                     .focused($decisionFocused)
@@ -308,7 +324,7 @@ private struct AIAssistantCard: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(DecisionPrompt.normalizedQuestion(question).isEmpty)
-                    .accessibilityLabel("发送提问")
+                    .accessibilityLabel(language.ui("发送提问"))
                 }
                 .padding(.leading, 12)
                 .background(ink.opacity(palette.cardOpacity * 0.7), in: RoundedRectangle(cornerRadius: 12))
@@ -328,22 +344,22 @@ private struct AIAssistantCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(question).font(.subheadline)
                 HStack {
-                    ProgressView("正在判断这个安排…").font(.footnote)
+                    ProgressView(language.ui("正在判断这个安排…")).font(.footnote)
                     Spacer()
-                    Button("取消") { store.clearDecision() }.font(.footnote)
+                    Button(language.ui("取消")) { store.clearDecision() }.font(.footnote)
                 }
             }
         case .loaded(let question, let advice):
             VStack(alignment: .leading, spacing: 8) {
                 Text(question).font(.subheadline)
                 HStack {
-                    Text(advice.verdict.title)
+                    Text(advice.verdict.title(in: language))
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(ink.opacity(palette.cardOpacity), in: Capsule())
                     Spacer()
-                    Button("收起") { store.clearDecision() }.font(.footnote)
+                    Button(language.ui("收起")) { store.clearDecision() }.font(.footnote)
                 }
                 Text(advice.reason).font(.subheadline)
                 Text(advice.suggestion).font(.subheadline.weight(.medium))
@@ -352,7 +368,7 @@ private struct AIAssistantCard: View {
             HStack {
                 Text(message).font(.footnote)
                 Spacer()
-                Button("收起") { store.clearDecision() }.font(.footnote)
+                Button(language.ui("收起")) { store.clearDecision() }.font(.footnote)
             }
         }
     }

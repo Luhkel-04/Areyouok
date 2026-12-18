@@ -1,10 +1,12 @@
 import SwiftUI
+import AreyouokCore
 
 extension EnvironmentValues {
     @Entry var isDockHidden: Binding<Bool> = .constant(false)
 }
 
 struct RootTabView: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     @State private var selectedTab: Page = .today
     @State private var hiddenDockPages: Set<Page> = []
@@ -22,13 +24,13 @@ struct RootTabView: View {
     private enum Page: CaseIterable, Hashable {
         case today, metrics, advisor, history, settings
 
-        var title: String {
+        func title(in language: AppLanguage) -> String {
             switch self {
-            case .today: "今日"
-            case .metrics: "数据"
-            case .advisor: "收纳盒"
-            case .history: "趋势"
-            case .settings: "设置"
+            case .today: language.ui("今日")
+            case .metrics: language.ui("数据")
+            case .advisor: language.ui("收纳盒")
+            case .history: language.ui("趋势")
+            case .settings: language.ui("设置")
             }
         }
 
@@ -174,7 +176,7 @@ struct RootTabView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(page.title))
+        .accessibilityLabel(Text(page.title(in: language)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

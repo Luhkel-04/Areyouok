@@ -13,7 +13,7 @@ private actor DecisionProvider: DecisionAdvisorProvider {
 
     init(_ reply: String) { self.reply = reply }
 
-    func response(for summary: AdvisorSummary, question: String) async throws -> String {
+    func response(for summary: AdvisorSummary, question: String, language: AppLanguage) async throws -> String {
         questions.append(question)
         self.summary = summary
         return reply

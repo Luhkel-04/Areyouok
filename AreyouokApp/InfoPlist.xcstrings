@@ -1,0 +1,23 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSHealthShareUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Areyouok 在本机读取睡眠、心率、生命体征、训练记录和活动消耗来计算活力分，可用年龄和生理性别选择参考值。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Areyouok reads sleep, heart rate, vital signs, workouts and active energy on this device to calculate vitality. Age and biological sex can help select reference values."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

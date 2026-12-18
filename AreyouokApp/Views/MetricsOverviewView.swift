@@ -17,6 +17,7 @@ struct MetricsNavigationView: View {
 }
 
 struct MetricsPage<Content: View>: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     let title: String
     @ViewBuilder let content: () -> Content
@@ -25,11 +26,11 @@ struct MetricsPage<Content: View>: View {
         let palette = OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0))
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
+                if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling, language: language) {
                     SafetyAlertView(advice: alert)
                 }
                 if let profile = store.mockProfile {
-                    Label("模拟数据 · \(profile.title)", systemImage: "testtube.2").font(.footnote.weight(.semibold))
+                    Label(language.ui("模拟数据 · %@", profile.title(in: language)), systemImage: "testtube.2").font(.footnote.weight(.semibold))
                 }
                 content()
             }
@@ -66,8 +67,8 @@ private extension AreyouokCore.Dimension {
 }
 
 extension MetricCurveItem {
-    func formatted(_ value: Double) -> String {
-        "\(value.formatted(.number.precision(.fractionLength(0...2)))) \(unit)"
+    func formatted(_ value: Double, in language: AppLanguage) -> String {
+        "\(value.formatted(.number.locale(language.locale).precision(.fractionLength(0...2)))) \(unit(in: language))"
     }
 
     @MainActor fileprivate func evidence(in store: AssessmentStore) -> MetricEvidence? {
@@ -81,7 +82,8 @@ extension MetricCurveItem {
 
     @MainActor fileprivate func reading(in store: AssessmentStore) -> String {
         let value = self == .activeEnergy ? store.todayActiveEnergy : evidence(in: store)?.value
-        return value.map(formatted) ?? "暂无样本"
+        let language = store.language
+        return value.map { formatted($0, in: language) } ?? language.ui("暂无样本")
     }
 }
 
@@ -96,33 +98,34 @@ extension Metric {
 }
 
 struct MetricsOverviewView: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     private let dimensions: [AreyouokCore.Dimension] = [.nightVitals, .sleep, .daytime]
 
     var body: some View {
-        MetricsPage(store: store, title: "数据") {
+        MetricsPage(store: store, title: language.ui("数据")) {
             ForEach(dimensions, id: \.self) { dimension in
                 NavigationLink(value: dimension) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Label(dimension.title, systemImage: dimension.symbol).font(.headline)
+                            Label(dimension.title(in: language), systemImage: dimension.symbol).font(.headline)
                             Spacer()
                             if let score = store.snapshot.presentationValue(for: dimension) {
-                                Text("\(Int(score.rounded())) 分").monospacedDigit()
+                                Text(language.ui("%@ 分", Int(score.rounded()))).monospacedDigit()
                             } else {
-                                Text("依据不足").font(.footnote)
+                                Text(language.ui("依据不足")).font(.footnote)
                             }
                             Image(systemName: "chevron.right").font(.caption)
                         }
                         ForEach(dimension.summaryItems, id: \.self) { item in
                             HStack {
-                                Text(item.title)
+                                Text(item.title(in: language))
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(item.reading(in: store)).monospacedDigit()
                                     if let evidence = item.evidence(in: store), evidence.freshness == .stale,
                                        let date = evidence.sampledAt {
-                                        Text("较早 · \(date.formatted(.relative(presentation: .named)))").font(.caption)
+                                        Text(language.ui("较早 · %@", date.formatted(.relative(presentation: .named).locale(language.locale)))).font(.caption)
                                     }
                                 }
                             }
@@ -139,18 +142,19 @@ struct MetricsOverviewView: View {
 }
 
 private struct MetricDimensionView: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     let dimension: AreyouokCore.Dimension
 
     var body: some View {
         let palette = OKLCHColorInterpolator.color(for: Double(store.snapshot.score ?? 0))
         let ink: Color = palette.prefersDarkText ? .black : .white
-        MetricsPage(store: store, title: dimension.title) {
+        MetricsPage(store: store, title: dimension.title(in: language)) {
             ForEach(MetricCurveItem.allCases.filter { $0.dimension == dimension }, id: \.self) { item in
                 NavigationLink(value: item) {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack {
-                            Text(item.title).font(.title3.weight(.semibold))
+                            Text(item.title(in: language)).font(.title3.weight(.semibold))
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption)
                         }
@@ -182,24 +186,24 @@ private struct MetricDimensionView: View {
     @ViewBuilder private func details(for item: MetricCurveItem) -> some View {
         if item == .activeEnergy {
             if let date = store.lastReadAt {
-                Text("今日累计 · \(date.formatted(date: .abbreviated, time: .shortened)) 更新")
+                Text(language.ui("今日累计 · %@ 更新", date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: language.locale))))
             } else {
-                Text("今日累计 · 动态能量")
+                Text(language.ui("今日累计 · 动态能量"))
             }
-            Text("暂无个人基线")
+            Text(language.ui("暂无个人基线"))
         } else {
             let evidence = item.evidence(in: store)
             if let evidence, let date = evidence.sampledAt {
-                let source = evidence.source == .quickCheck ? "即时检测" : evidence.metric.hrvSourceName
-                Text([source, evidence.freshness.title, date.formatted(.relative(presentation: .named))]
+                let source = evidence.source == .quickCheck ? language.ui("即时检测") : evidence.metric.hrvSourceName
+                Text([source, evidence.freshness.title(in: language), date.formatted(.relative(presentation: .named).locale(language.locale))]
                     .compactMap { $0 }.joined(separator: " · "))
             }
             if let metric = evidence?.metric ?? item.metrics.first {
                 let entry = evidence?.baseline ?? store.baseline.entry(for: metric, period: item.period)
                 if let center = entry.personalCenter {
-                    Text("个人基线 \(item.formatted(center)) · \(entry.days) 天")
+                    Text(language.ui("个人基线 %@ · %@ 天", item.formatted(center, in: language), entry.days))
                 } else {
-                    Text("个人基线建立中")
+                    Text(language.ui("个人基线建立中"))
                 }
             }
         }

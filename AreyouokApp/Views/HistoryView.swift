@@ -3,6 +3,7 @@ import SwiftUI
 import AreyouokCore
 
 struct HistoryView: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     @State private var days = 7
     @State private var selectedCheck: SelfCheckRecord?
@@ -11,26 +12,26 @@ struct HistoryView: View {
         let window = store.trendWindow(days: days)
         List {
             if let profile = store.mockProfile {
-                Section { Label("模拟数据 · \(profile.title)", systemImage: "testtube.2") }
+                Section { Label(language.ui("模拟数据 · %@", profile.title(in: language)), systemImage: "testtube.2") }
             }
             Section {
-                Picker("趋势范围", selection: $days) {
-                    Text("7 天").tag(7)
-                    Text("14 天").tag(14)
+                Picker(language.ui("趋势范围"), selection: $days) {
+                    Text(language.ui("7 天")).tag(7)
+                    Text(language.ui("14 天")).tag(14)
                 }
                 .pickerStyle(.segmented)
                 if window.records.isEmpty {
-                    Text("有活力分后，这里会按天显示记录。")
+                    Text(language.ui("有活力分后，这里会按天显示记录。"))
                         .foregroundStyle(.secondary)
                 } else {
                     Chart(window.records) { item in
                         let accent = OKLCHColorInterpolator.accentColor(for: Double(item.score))
-                        BarMark(x: .value("日期", item.date, unit: .day),
-                                y: .value("活力分", item.score), width: .ratio(0.58))
+                        BarMark(x: .value(language.ui("日期"), item.date, unit: .day),
+                                y: .value(language.ui("活力分"), item.score), width: .ratio(0.58))
                             .foregroundStyle(Color(red: accent.red, green: accent.green, blue: accent.blue))
                             .cornerRadius(4)
-                            .accessibilityLabel(item.date.formatted(date: .abbreviated, time: .omitted))
-                            .accessibilityValue("\(item.score) 分")
+                            .accessibilityLabel(item.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: language.locale)))
+                            .accessibilityValue(language.ui("%@ 分", item.score))
                     }
                     .chartXScale(domain: window.domain)
                     .chartYScale(domain: 0...100)
@@ -54,14 +55,14 @@ struct HistoryView: View {
                     .padding(.vertical, 8)
                 }
             } header: {
-                Text("活力趋势")
+                Text(language.ui("活力趋势"))
             } footer: {
-                Text("每天保留当天最近一次读到的有效活力分。")
+                Text(language.ui("每天保留当天最近一次读到的有效活力分。"))
             }
             trendReviewSection(window)
-            Section("自查记录") {
+            Section(language.ui("自查记录")) {
                 if store.selfChecks.isEmpty {
-                    Text("完成第一次即时自查后，记录会出现在这里。")
+                    Text(language.ui("完成第一次即时自查后，记录会出现在这里。"))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(store.selfChecks) { entry in
@@ -79,17 +80,17 @@ struct HistoryView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("查看自查详情")
+                        .accessibilityHint(language.ui("查看自查详情"))
                     } else {
                         checkRow(entry)
                     }
                 }
             }
             if store.historyIssue && store.mockProfile == nil {
-                Section { Text("暂时无法访问本机记录。请解锁设备后重试。").foregroundStyle(.secondary) }
+                Section { Text(language.ui("暂时无法访问本机记录。请解锁设备后重试。")).foregroundStyle(.secondary) }
             }
         }
-        .navigationTitle("趋势与记录")
+        .navigationTitle(language.ui("趋势与记录"))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $selectedCheck) { selected in
             let entry = store.selfChecks.first(where: { $0.id == selected.id }) ?? selected
@@ -104,11 +105,11 @@ struct HistoryView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(24)
                 }
-                .navigationTitle(entry.note == nil ? "自查详情" : "随口记")
+                .navigationTitle(entry.note == nil ? language.ui("自查详情") : language.ui("随口记"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("关闭") { selectedCheck = nil }
+                        Button(language.ui("关闭")) { selectedCheck = nil }
                     }
                 }
             }
@@ -127,27 +128,29 @@ struct HistoryView: View {
     private func trendReviewSection(_ window: TrendReviewWindow) -> some View {
         let review = store.cachedTrendReview(for: days)
         let status = store.trendReviewStatus(for: days)
-        return Section("近期模式复盘") {
-            if let review {
+        return Section(language.ui("近期模式复盘")) {
+            if let review, (review.language ?? .zhHans) != language {
+                Text(language.ui("此复盘以另一种语言生成。可按当前语言重新生成。"))
+            } else if let review {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(review.insight.headline).font(.headline)
                     Text(review.insight.patternSummary)
                     Text(review.insight.weeklyAdvice).fontWeight(.medium)
                     Text(review.insight.confidenceNote).font(.footnote).foregroundStyle(.secondary)
-                    Text("生成于 \(review.generatedAt.formatted(date: .abbreviated, time: .shortened))")
+                    Text(language.ui("生成于 %@", review.generatedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: language.locale))))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if let latest = window.records.last?.date, latest > review.latestDailyDate {
-                        Text("有更新的日级记录。").font(.footnote).foregroundStyle(.secondary)
+                        Text(language.ui("有更新的日级记录。")).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
             }
 
-            if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling) {
+            if let alert = SafetyGuardrail.alert(for: store.snapshot.feeling, language: language) {
                 Text(alert.headline).font(.subheadline).foregroundStyle(.secondary)
             } else if window.records.count < TrendSummary.minimumDays {
-                Text("累计满 3 天记录后，可生成跨天状态复盘")
+                Text(language.ui("累计满 3 天记录后，可生成跨天状态复盘"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else if let message = store.trendReviewUnavailableMessage {
@@ -155,12 +158,12 @@ struct HistoryView: View {
             } else {
                 switch status {
                 case .loading:
-                    ProgressView("正在生成 \(days) 天状态复盘…").font(.subheadline)
+                    ProgressView(language.ui("正在生成 %@ 天状态复盘…", days)).font(.subheadline)
                 case .idle, .failed:
                     if case .failed(let message) = status {
                         Text(message).font(.footnote).foregroundStyle(.secondary)
                     }
-                    Button(review == nil ? "生成 \(days) 天状态复盘" : "重新生成") {
+                    Button(review == nil ? language.ui("生成 %@ 天状态复盘", days) : language.ui("重新生成")) {
                         store.generateTrendReview(days: days)
                     }
                 }
@@ -172,20 +175,20 @@ struct HistoryView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    let activity = entry.context.normalizedCustomContext(entry.customContext) ?? entry.context.title
-                    Text("\(activity) · \(entry.feeling.title)")
-                    Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+                    let activity = entry.context.normalizedCustomContext(entry.customContext) ?? entry.context.title(in: language)
+                    Text("\(activity) · \(entry.feeling.title(in: language))")
+                    Text(entry.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: language.locale)))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if let score = entry.score { Text("\(score) 分").monospacedDigit() }
-                else { Text("数据不足").foregroundStyle(.secondary) }
+                if let score = entry.score { Text(language.ui("%@ 分", score)).monospacedDigit() }
+                else { Text(language.ui("数据不足")).foregroundStyle(.secondary) }
             }
             if let tags = entry.tags, !tags.isEmpty {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { tagPills(tags) }
-                    VStack(alignment: .leading, spacing: 6) { tagPills(tags) }
+                    HStack(spacing: 6) { tagPills(SelfCheckNote.displayTags(tags, in: language)) }
+                    VStack(alignment: .leading, spacing: 6) { tagPills(SelfCheckNote.displayTags(tags, in: language)) }
                 }
             }
         }

@@ -12,7 +12,7 @@ private actor TrendProvider: TrendAdvisorProvider {
 
     init(_ reply: String) { self.reply = reply }
 
-    func response(for summary: TrendSummary) async throws -> String {
+    func response(for summary: TrendSummary, language: AppLanguage) async throws -> String {
         received.append(summary)
         return reply
     }

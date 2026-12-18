@@ -46,6 +46,8 @@
 		000000000000000000000131 /* WatchVitalityBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000130 /* WatchVitalityBackground.swift */; };
 		000000000000000000000133 /* WatchAdvisorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000132 /* WatchAdvisorView.swift */; };
 		000000000000000000000135 /* WatchHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000134 /* WatchHistoryView.swift */; };
+		000000000000000000000503 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000502 /* Localizable.xcstrings */; };
+		000000000000000000000505 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000504 /* InfoPlist.xcstrings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -130,6 +132,8 @@
 		000000000000000000000130 /* WatchVitalityBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVitalityBackground.swift; sourceTree = "<group>"; };
 		000000000000000000000132 /* WatchAdvisorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAdvisorView.swift; sourceTree = "<group>"; };
 		000000000000000000000134 /* WatchHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHistoryView.swift; sourceTree = "<group>"; };
+		000000000000000000000502 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		000000000000000000000504 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -192,6 +196,8 @@
 		000000000000000000000021 /* AreyouokApp */ = {
 			isa = PBXGroup;
 			children = (
+				000000000000000000000504 /* InfoPlist.xcstrings */,
+				000000000000000000000502 /* Localizable.xcstrings */,
 				000000000000000000000020 /* AreyouokApp.swift */,
 				000000000000000000000046 /* HealthDataLayer */,
 				00000000000000000000004B /* AIAnalysisLayer */,
@@ -325,6 +331,7 @@
 			buildConfigurationList = 00000000000000000000002E /* Build configuration list for PBXNativeTarget "AreyouokApp" */;
 			buildPhases = (
 				000000000000000000000025 /* Sources */,
+				000000000000000000000501 /* Resources */,
 				000000000000000000000027 /* Frameworks */,
 				00000000000000000000002B /* Embed Watch Content */,
 			);
@@ -368,6 +375,7 @@
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
+				"zh-Hans",
 				en,
 				Base,
 			);
@@ -385,6 +393,18 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		000000000000000000000501 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000503 /* Localizable.xcstrings in Resources */,
+				000000000000000000000505 /* InfoPlist.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		000000000000000000000009 /* Sources */ = {

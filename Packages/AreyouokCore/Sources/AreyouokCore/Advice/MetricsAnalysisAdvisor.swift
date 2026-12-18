@@ -8,8 +8,15 @@ public struct MetricsAnalysisResult: Codable, Equatable, Sendable {
 }
 
 public enum MetricsAnalysisPrompt {
-    public static func build(_ summary: AdvisorSummary) throws -> String {
+    public static func build(_ summary: AdvisorSummary, language: AppLanguage = .zhHans) throws -> String {
         let data = try JSONEncoder().encode(summary.withoutUserContext())
+        if language == .en {
+            return """
+            Use natural, gentle, plain English without algorithm or statistical terms. Discuss sleep, overnight signals, daytime energy and recovery from recent activity using only available readings. Keep the score. Be explicit about old or missing data. Do not diagnose or recommend strenuous exercise.
+            Return JSON with four nonempty strings: overview, strengths, signalsToWatch and completenessNote.
+            \(String(decoding: data, as: UTF8.self))
+            """
+        }
         return """
         根据已有记录，用家常话说说昨晚睡得怎样、白天是否容易累，以及最近运动后缓过来多少。保留本地分数。
         subscores 以 75 为稳态，effectiveWeights 是实际权重。偏离程度、采样距今多久和个人历史长短只供内部判断。
@@ -24,34 +31,36 @@ public enum MetricsAnalysisPrompt {
 }
 
 public protocol MetricsAnalysisProvider: Sendable {
-    func metricsResponse(for summary: AdvisorSummary) async throws -> String
+    func metricsResponse(for summary: AdvisorSummary, language: AppLanguage) async throws -> String
 }
 
 public enum MetricsAnalysisError: LocalizedError, Equatable {
     case safetyAlert, missingScore, consentRequired, invalidResponse
 
-    public var errorDescription: String? {
+    public var errorDescription: String? { message(in: .zhHans) }
+
+    public func message(in language: AppLanguage) -> String? {
         switch self {
-        case .safetyAlert: SafetyGuardrail.alert(for: .unwell)?.headline
-        case .missingScore: "目前没有足够数据来分析。"
-        case .consentRequired: "请在「设置」中开启「允许发送健康摘要」。"
-        case .invalidResponse: "DeepSeek 返回的分析格式有误，请重试。"
+        case .safetyAlert: SafetyGuardrail.alert(for: .unwell, language: language)?.headline
+        case .missingScore: language.text("目前没有足够数据来分析。")
+        case .consentRequired: language.text("请在「设置」中开启「允许发送健康摘要」。")
+        case .invalidResponse: language.text("DeepSeek 返回的分析格式有误，请重试。")
         }
     }
 }
 
 public enum MetricsAnalysisService {
     public static func evaluate(_ snapshot: VitalitySnapshot, provider: any MetricsAnalysisProvider,
-                                consent: any HealthDataPrivacyConsentManager) async throws -> MetricsAnalysisResult {
+                                consent: any HealthDataPrivacyConsentManager, language: AppLanguage = .zhHans) async throws -> MetricsAnalysisResult {
         try validate(snapshot)
         guard await consent.allowsSendingHealthSummary() else { throw MetricsAnalysisError.consentRequired }
         try Task.checkCancellation()
-        let reply = try await provider.metricsResponse(for: AdvisorSummary(snapshot).withoutUserContext())
+        let reply = try await provider.metricsResponse(for: AdvisorSummary(snapshot).withoutUserContext(), language: language)
         try Task.checkCancellation()
-        return try resolve(reply, for: snapshot)
+        return try resolve(reply, for: snapshot, language: language)
     }
 
-    public static func resolve(_ reply: String, for snapshot: VitalitySnapshot) throws -> MetricsAnalysisResult {
+    public static func resolve(_ reply: String, for snapshot: VitalitySnapshot, language: AppLanguage = .zhHans) throws -> MetricsAnalysisResult {
         try validate(snapshot)
         guard let result = try? JSONDecoder().decode(MetricsAnalysisResult.self, from: advisorJSONData(reply)) else {
             throw MetricsAnalysisError.invalidResponse
@@ -60,7 +69,7 @@ public enum MetricsAnalysisService {
         let strengths = result.strengths.trimmingCharacters(in: .whitespacesAndNewlines)
         let signals = result.signalsToWatch.trimmingCharacters(in: .whitespacesAndNewlines)
         let completeness = result.completenessNote.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !overview.isEmpty, !strengths.isEmpty, !signals.isEmpty, !completeness.isEmpty else {
+        guard language.accepts(prose: [overview, strengths, signals, completeness]), !overview.isEmpty, !strengths.isEmpty, !signals.isEmpty, !completeness.isEmpty else {
             throw MetricsAnalysisError.invalidResponse
         }
         return .init(overview: overview, strengths: strengths, signalsToWatch: signals, completenessNote: completeness)

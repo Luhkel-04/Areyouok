@@ -3,12 +3,14 @@ import Foundation
 public enum MetricCurveGranularity: String, CaseIterable, Sendable {
     case hourly, daily, weekly, monthly
 
-    public var title: String {
+    public var title: String { title(in: .zhHans) }
+
+    public func title(in language: AppLanguage) -> String {
         switch self {
-        case .hourly: "每小时"
-        case .daily: "每日"
-        case .weekly: "每周"
-        case .monthly: "每月"
+        case .hourly: language.text("每小时")
+        case .daily: language.text("每日")
+        case .weekly: language.text("每周")
+        case .monthly: language.text("每月")
         }
     }
 
@@ -56,29 +58,33 @@ public enum MetricCurveItem: String, CaseIterable, Sendable {
         }
     }
 
-    public var title: String {
+    public var title: String { title(in: .zhHans) }
+
+    public func title(in language: AppLanguage) -> String {
         switch self {
-        case .nightHRV: "夜间 HRV"
-        case .nightHeartRate: "夜间心率"
-        case .restingHeartRate: "日级静息心率"
-        case .respiratoryRate: "夜间呼吸频率"
-        case .wristTemperature: "睡眠手腕温度"
-        case .oxygenPercent: "夜间血氧饱和度"
-        case .sleepMinutes: "睡眠时长"
-        case .awakeMinutes: "入睡后觉醒时长"
-        case .daytimeHeartRate: "日内心率"
-        case .daytimeHRV: "日内 HRV"
-        case .activeEnergy: "活动消耗"
+        case .nightHRV: language.text("夜间 HRV")
+        case .nightHeartRate: language.text("夜间心率")
+        case .restingHeartRate: language.text("日级静息心率")
+        case .respiratoryRate: language.text("夜间呼吸频率")
+        case .wristTemperature: language.text("睡眠手腕温度")
+        case .oxygenPercent: language.text("夜间血氧饱和度")
+        case .sleepMinutes: language.text("睡眠时长")
+        case .awakeMinutes: language.text("入睡后觉醒时长")
+        case .daytimeHeartRate: language.text("日内心率")
+        case .daytimeHRV: language.text("日内 HRV")
+        case .activeEnergy: language.text("活动消耗")
         }
     }
 
-    public var unit: String {
+    public var unit: String { unit(in: .zhHans) }
+
+    public func unit(in language: AppLanguage) -> String {
         switch self {
-        case .nightHRV, .daytimeHRV: "毫秒"
-        case .nightHeartRate, .restingHeartRate, .daytimeHeartRate, .respiratoryRate: "次/分钟"
+        case .nightHRV, .daytimeHRV: language.text("毫秒")
+        case .nightHeartRate, .restingHeartRate, .daytimeHeartRate, .respiratoryRate: language.text("次/分钟")
         case .oxygenPercent: "%"
         case .wristTemperature: "°C"
-        case .sleepMinutes, .awakeMinutes: "分钟"
+        case .sleepMinutes, .awakeMinutes: language.text("分钟")
         case .activeEnergy: "kcal"
         }
     }

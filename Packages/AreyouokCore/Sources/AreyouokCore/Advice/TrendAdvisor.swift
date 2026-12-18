@@ -6,10 +6,10 @@ public struct TrendDaySummary: Encodable, Sendable {
         public let feeling: Feeling
         public let tags: [String]
 
-        public init(context: ActivityContext, feeling: Feeling, tags: [String]) {
+        public init(context: ActivityContext, feeling: Feeling, tags: [String], language: AppLanguage = .zhHans) {
             self.context = context
             self.feeling = feeling
-            self.tags = SelfCheckNote.shareableTags(tags)
+            self.tags = SelfCheckNote.displayTags(tags, in: language)
         }
     }
 
@@ -69,11 +69,18 @@ public struct TrendInsight: Codable, Equatable, Sendable {
 }
 
 public enum TrendPrompt {
-    public static func build(_ summary: TrendSummary) throws -> String {
+    public static func build(_ summary: TrendSummary, language: AppLanguage = .zhHans) throws -> String {
         try summary.validate()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let json = String(decoding: try encoder.encode(summary), as: UTF8.self)
+        if language == .en {
+            return """
+            Review these records in natural, gentle, plain English without algorithm or statistical terms. daysAgo is relative to today. Missing days are unknown. Separate one-off changes from repeated patterns. Do not treat legacy intradayDelta as daytimeScore or differences between score versions as health changes. Check-ins are subjective clues.
+            This is a retrospective. Do not diagnose or recommend strenuous activity, especially after a report of feeling unwell. Return JSON with four nonempty strings: headline, patternSummary, weeklyAdvice and confidenceNote. Describe the coverage honestly and suggest one small next step.
+            \(json)
+            """
+        }
         return """
         用简短中文回顾这段时间的活力记录。daysAgo 为相对天数，0 表示今天。缺少的日期和字段都表示没有记录，不能用零补齐，也不能把间隔的记录当成连续天数。
         区分单日波动与连续多日的变化。aPlus 模型的 sleepScore、nightVitalsScore 和 daytimeScore 均为 0–100 分，75 分是稳态。旧记录可能含 morningBase 和有符号的 intradayDelta，不能把 intradayDelta 当作 daytimeScore，也不能把跨评分版本的变化直接当作身体状态变化。nightGateActive 只代表评分规则。自查是主观线索，避免断言因果。
@@ -87,34 +94,36 @@ public enum TrendPrompt {
 }
 
 public protocol TrendAdvisorProvider: Sendable {
-    func response(for summary: TrendSummary) async throws -> String
+    func response(for summary: TrendSummary, language: AppLanguage) async throws -> String
 }
 
 public enum TrendError: LocalizedError, Equatable {
     case unsupportedWindow, insufficientDays, consentRequired, invalidResponse
 
-    public var errorDescription: String? {
+    public var errorDescription: String? { message(in: .zhHans) }
+
+    public func message(in language: AppLanguage) -> String? {
         switch self {
-        case .unsupportedWindow: "请选择 7 天或 14 天。"
-        case .insufficientDays: "累计满 3 天记录后，可生成跨天状态复盘。"
-        case .consentRequired: "请在「设置」中开启「允许发送健康摘要」。"
-        case .invalidResponse: "DeepSeek 返回的复盘格式有误，请重试。"
+        case .unsupportedWindow: language.text("请选择 7 天或 14 天。")
+        case .insufficientDays: language.text("累计满 3 天记录后，可生成跨天状态复盘。")
+        case .consentRequired: language.text("请在「设置」中开启「允许发送健康摘要」。")
+        case .invalidResponse: language.text("DeepSeek 返回的复盘格式有误，请重试。")
         }
     }
 }
 
 public enum TrendService {
     public static func evaluate(_ summary: TrendSummary, provider: any TrendAdvisorProvider,
-                                consent: any HealthDataPrivacyConsentManager) async throws -> TrendInsight {
+                                consent: any HealthDataPrivacyConsentManager, language: AppLanguage = .zhHans) async throws -> TrendInsight {
         try summary.validate()
         guard await consent.allowsSendingHealthSummary() else { throw TrendError.consentRequired }
         try Task.checkCancellation()
-        let response = try await provider.response(for: summary)
+        let response = try await provider.response(for: summary, language: language)
         try Task.checkCancellation()
-        return try resolve(response)
+        return try resolve(response, language: language)
     }
 
-    public static func resolve(_ response: String) throws -> TrendInsight {
+    public static func resolve(_ response: String, language: AppLanguage = .zhHans) throws -> TrendInsight {
         guard let insight = try? JSONDecoder().decode(TrendInsight.self, from: advisorJSONData(response)) else {
             throw TrendError.invalidResponse
         }
@@ -122,7 +131,7 @@ public enum TrendService {
         let pattern = insight.patternSummary.trimmingCharacters(in: .whitespacesAndNewlines)
         let advice = insight.weeklyAdvice.trimmingCharacters(in: .whitespacesAndNewlines)
         let confidence = insight.confidenceNote.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !headline.isEmpty, !pattern.isEmpty, !advice.isEmpty, !confidence.isEmpty else {
+        guard language.accepts(prose: [headline, pattern, advice, confidence]), !headline.isEmpty, !pattern.isEmpty, !advice.isEmpty, !confidence.isEmpty else {
             throw TrendError.invalidResponse
         }
         return TrendInsight(headline: headline, patternSummary: pattern, weeklyAdvice: advice, confidenceNote: confidence)

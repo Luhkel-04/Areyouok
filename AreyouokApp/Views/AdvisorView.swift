@@ -2,6 +2,7 @@ import SwiftUI
 import AreyouokCore
 
 struct AdvisorView: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     @State private var path = NavigationPath()
     @State private var openingID: UUID?
@@ -11,8 +12,8 @@ struct AdvisorView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            MetricsPage(store: store, title: "收纳盒") {
-                Text("主动向 AI 发起的解读、提问、分析和计划会收在这里，方便回看、收藏和管理。")
+            MetricsPage(store: store, title: language.ui("收纳盒")) {
+                Text(language.ui("主动向 AI 发起的解读、提问、分析和计划会收在这里，方便回看、收藏和管理。"))
                     .font(.subheadline)
                 Button(action: openBox) {
                     let records = store.aiInboxRecords
@@ -33,7 +34,7 @@ struct AdvisorView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("打开收纳内容")
+                .accessibilityHint(language.ui("打开收纳内容"))
                 .containerRelativeFrame(.vertical) { height, _ in max(260, height * 0.63) }
             }
             .onDisappear {
@@ -49,8 +50,8 @@ struct AdvisorView: View {
     }
 
     @ViewBuilder private func counts(_ records: [AIInboxRecord]) -> some View {
-        Text("\(records.count) 条记录").monospacedDigit()
-        Label("\(records.filter(\.isStarred).count) 个收藏", systemImage: "star").monospacedDigit()
+        Text(language.ui("%@ 条记录", records.count)).monospacedDigit()
+        Label(language.ui("%@ 个收藏", records.filter(\.isStarred).count), systemImage: "star").monospacedDigit()
     }
 
     private func openBox() {
@@ -139,23 +140,24 @@ private struct InboxBoxIllustration: View, Animatable {
 }
 
 private extension AIInboxRecord.Kind {
-    var title: String {
+    func title(in language: AppLanguage) -> String {
         switch self {
-        case .interpretation: "状态解读"
-        case .decision: "问一问"
-        case .metricsAnalysis: "数据分析"
-        case .improvementPlan: "改进计划"
+        case .interpretation: language.ui("状态解读")
+        case .decision: language.ui("问一问")
+        case .metricsAnalysis: language.ui("数据分析")
+        case .improvementPlan: language.ui("改进计划")
         }
     }
 }
 
 private struct InboxContentsView: View {
+    @Environment(\.appLanguage) private var language
     let store: AssessmentStore
     @State private var kind: AIInboxRecord.Kind?
     @State private var starredOnly = false
 
     var body: some View {
-        MetricsPage(store: store, title: "收纳内容") {
+        MetricsPage(store: store, title: language.ui("收纳内容")) {
             ViewThatFits(in: .horizontal) {
                 HStack { filters }
                 VStack(alignment: .leading) { filters }
@@ -164,14 +166,14 @@ private struct InboxContentsView: View {
                 (kind == nil || $0.kind == kind) && (!starredOnly || $0.isStarred)
             }
             if records.isEmpty {
-                ContentUnavailableView(starredOnly ? "还没有收藏的记录" : "暂无记录", systemImage: "tray",
-                                       description: Text("在今日页长按圆环，主动生成的 AI 结果会收在这里。"))
+                ContentUnavailableView(starredOnly ? language.ui("还没有收藏的记录") : language.ui("暂无记录"), systemImage: "tray",
+                                       description: Text(language.ui("在今日页长按圆环，主动生成的 AI 结果会收在这里。")))
             } else {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(AIInboxRecord.Kind.allCases, id: \.self) { section in
                         let group = records.filter { $0.kind == section }
                         if !group.isEmpty {
-                            Text(section.title).font(.headline).padding(.top, 6).accessibilityAddTraits(.isHeader)
+                            Text(section.title(in: language)).font(.headline).padding(.top, 6).accessibilityAddTraits(.isHeader)
                             ForEach(group) { record in
                                 InboxRecordRow(record: record,
                                                star: { store.toggleInboxStar(id: record.id) },
@@ -185,19 +187,20 @@ private struct InboxContentsView: View {
     }
 
     @ViewBuilder private var filters: some View {
-        Picker("分区", selection: $kind) {
-            Text("全部").tag(nil as AIInboxRecord.Kind?)
+        Picker(language.ui("分区"), selection: $kind) {
+            Text(language.ui("全部")).tag(nil as AIInboxRecord.Kind?)
             ForEach(AIInboxRecord.Kind.allCases, id: \.self) { item in
-                Text(item.title).tag(Optional(item))
+                Text(item.title(in: language)).tag(Optional(item))
             }
         }
         .pickerStyle(.menu)
-        Toggle("仅看收藏", isOn: $starredOnly)
+        Toggle(language.ui("仅看收藏"), isOn: $starredOnly)
             .fixedSize(horizontal: true, vertical: false)
     }
 }
 
 private struct InboxRecordRow: View {
+    @Environment(\.appLanguage) private var language
     let record: AIInboxRecord
     let star: () -> Void
     let delete: () -> Void
@@ -207,11 +210,11 @@ private struct InboxRecordRow: View {
     private var metadata: String {
         var parts: [String] = []
         if case .improvementPlan(let plan, let days) = record.payload {
-            parts.append(plan.horizon == .shortTerm ? "短线恢复" : "长线规划")
-            if let days { parts.append("近 \(days) 天") }
+            parts.append(plan.horizon == .shortTerm ? language.ui("短线恢复") : language.ui("长线规划"))
+            if let days { parts.append(language.ui("近 %@ 天", days)) }
         }
-        if let score = record.scoreAtCreation { parts.append("活力 \(score) 分") }
-        parts.append(record.createdAt.formatted(date: .abbreviated, time: .shortened))
+        if let score = record.scoreAtCreation { parts.append(language.ui("活力 %@ 分", score)) }
+        parts.append(record.createdAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: language.locale)))
         return parts.joined(separator: " · ")
     }
 
@@ -224,7 +227,7 @@ private struct InboxRecordRow: View {
                     HStack(alignment: .center, spacing: 8) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(record.title).font(.subheadline.weight(.semibold)).lineLimit(expanded ? nil : 2)
+                            Text((record.language ?? .zhHans) == language || expanded ? record.title : language.ui("查看原文")).font(.subheadline.weight(.semibold)).lineLimit(expanded ? nil : 2)
                             Text(metadata).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
@@ -232,56 +235,58 @@ private struct InboxRecordRow: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .accessibilityValue(expanded ? "已展开" : "已折叠")
+                .accessibilityValue(expanded ? language.ui("已展开") : language.ui("已折叠"))
                 Button(action: star) {
                     Image(systemName: record.isStarred ? "star.fill" : "star").frame(width: 44, height: 44)
                 }
-                .accessibilityLabel(record.isStarred ? "取消收藏" : "收藏")
+                .accessibilityLabel(record.isStarred ? language.ui("取消收藏") : language.ui("收藏"))
             }
             if expanded {
                 Divider()
                 InboxPayloadView(payload: record.payload)
-                Button(role: .destructive, action: delete) { Label("删除记录", systemImage: "trash") }
+                Button(role: .destructive, action: delete) { Label(language.ui("删除记录"), systemImage: "trash") }
                     .font(.footnote)
             }
         }
         .buttonStyle(.plain)
         .metricCard()
+        .onChange(of: language) { _, _ in expanded = false }
     }
 }
 
 struct InboxPayloadView: View {
+    @Environment(\.appLanguage) private var language
     let payload: AIInboxRecord.Payload
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             switch payload {
             case .interpretation(let advice):
-                field("解读", advice.summary)
-                lines("行动建议", advice.actionAdvice)
-                lines("主要依据", advice.keyDrivers)
-                if let insight = advice.mismatchInsight { field("体感与分数", insight) }
-                if let tags = advice.extractedTags { field("自查标签", tags.joined(separator: " · ")) }
-                field("数据可信度", advice.dataConfidenceNote)
-                field("提醒", cautionTitle(advice.cautionLevel))
+                field(language.ui("解读"), advice.summary)
+                lines(language.ui("行动建议"), advice.actionAdvice)
+                lines(language.ui("主要依据"), advice.keyDrivers)
+                if let insight = advice.mismatchInsight { field(language.ui("体感与分数"), insight) }
+                if let tags = advice.extractedTags { field(language.ui("自查标签"), tags.joined(separator: " · ")) }
+                field(language.ui("数据可信度"), advice.dataConfidenceNote)
+                field(language.ui("提醒"), cautionTitle(advice.cautionLevel))
             case .decision(let question, let advice):
-                field("提问", question)
-                field("判断", advice.verdict.title)
-                field("原因", advice.reason)
-                field("建议", advice.suggestion)
-                field("提醒", cautionTitle(advice.cautionLevel))
+                field(language.ui("提问"), question)
+                field(language.ui("判断"), advice.verdict.title(in: language))
+                field(language.ui("原因"), advice.reason)
+                field(language.ui("建议"), advice.suggestion)
+                field(language.ui("提醒"), cautionTitle(advice.cautionLevel))
             case .metricsAnalysis(let result):
-                field("总体概览", result.overview)
-                field("表现较好的维度", result.strengths)
-                field("需要关注的信号", result.signalsToWatch)
-                field("数据完整度", result.completenessNote)
+                field(language.ui("总体概览"), result.overview)
+                field(language.ui("表现较好的维度"), result.strengths)
+                field(language.ui("需要关注的信号"), result.signalsToWatch)
+                field(language.ui("数据完整度"), result.completenessNote)
             case .improvementPlan(let plan, _):
                 Text(plan.headline).font(.headline)
-                field("当前依据", plan.diagnosis)
-                lines("行动步骤", plan.actionSteps)
-                field("观察重点", plan.focusNote)
-                field("数据可信度", plan.confidenceNote)
-                field("提醒", cautionTitle(plan.cautionLevel))
+                field(language.ui("当前依据"), plan.diagnosis)
+                lines(language.ui("行动步骤"), plan.actionSteps)
+                field(language.ui("观察重点"), plan.focusNote)
+                field(language.ui("数据可信度"), plan.confidenceNote)
+                field(language.ui("提醒"), cautionTitle(plan.cautionLevel))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,20 +307,10 @@ struct InboxPayloadView: View {
 
     private func cautionTitle(_ level: CautionLevel) -> String {
         switch level {
-        case .normal: "按平常节奏"
-        case .paceDown: "放缓节奏"
-        case .restNow: "先休息"
-        case .safetyAlert: "安全提示"
-        }
-    }
-}
-
-extension DecisionVerdict {
-    var title: String {
-        switch self {
-        case .go: "放行"
-        case .modify: "建议降强度"
-        case .skip: "建议跳过"
+        case .normal: language.ui("按平常节奏")
+        case .paceDown: language.ui("放缓节奏")
+        case .restNow: language.ui("先休息")
+        case .safetyAlert: language.ui("安全提示")
         }
     }
 }
