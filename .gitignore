@@ -41,3 +41,11 @@ Secrets.xcconfig
 # Logs & temporary files
 *.log
 *.tmp
+
+# Python / Server
+Server/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+!.env.example
